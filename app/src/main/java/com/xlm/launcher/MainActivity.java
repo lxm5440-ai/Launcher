@@ -19,7 +19,7 @@ public class MainActivity extends Activity{
  static final int INK=0xFF4A3540, SUB=0xFFA07E8C, ACCENT=0xFFF28BB4;
  PackageManager pm; Handler handler=new Handler(Looper.getMainLooper());
  TextView clockTv,dateTv,weatherTv,weatherIconTv,weatherSubTv,calTv;
- LinearLayout homeView,drawerView,gridBox,editBar; FrameLayout rootView; BgView bgView; ListView drawerList; EditText searchEt;
+ LinearLayout homeView,drawerView,gridBox,editBar; FrameLayout rootView; BgView bgView; GridLayout drawerGrid; EditText searchEt;
  boolean editMode=false,addMode=false; int addTargetFolder=-1,expandedFolder=-1,currentPage=0;
  List<Page> pages=new ArrayList<>(); LinearLayout foldersBox,widgetBox; TextView pageDots;
  AppWidgetHost widgetHost; AppWidgetManager widgetMgr; int pendingWidgetId=-1;
@@ -27,7 +27,7 @@ public class MainActivity extends Activity{
  List<AppItem> allApps=new ArrayList<>(), shownApps=new ArrayList<>();
  long lastWeather=0; float downY; long downT;
 
- static class AppItem{String label,pkg;Drawable icon;Intent intent;}
+ static class AppItem{String label,pkg;Drawable icon;Intent intent;long installTime=0;}
  static class WidgetItem{int id,w=320,h=140;WidgetItem(int i){id=i;}}
  static class Page{List<String> apps=new ArrayList<>();List<Folder> folders=new ArrayList<>();List<WidgetItem> widgets=new ArrayList<>();}
  static class Folder{String name;List<String> pkgs=new ArrayList<>();Folder(String n){name=n;}}
@@ -701,6 +701,7 @@ public class MainActivity extends Activity{
  }
  void openEntry(Entry e){AppItem a=resolve(e);if(a!=null)launch(a);}
  void launch(AppItem a){
+  prefs().edit().putInt("use_"+a.pkg,prefs().getInt("use_"+a.pkg,0)+1).apply();
   try{Intent it=new Intent(a.intent);it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(it);}
   catch(Exception ex){Toast.makeText(this,"打不开 "+a.label,Toast.LENGTH_SHORT).show();}
  }
@@ -849,7 +850,10 @@ public class MainActivity extends Activity{
  // ---- drawer ----
  LinearLayout buildDrawer(){
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
-  col.setBackgroundColor(0xF2FFF3F6);col.setPadding(dp(20),dp(52),dp(20),dp(16));
+  col.setBackgroundColor(withAlpha(0xFFFFF3F6,alphaPct("alphaBg",100)));
+  col.setPadding(dp(20),dp(52),dp(20),dp(16));
+  LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);
+  head.setGravity(Gravity.CENTER_VERTICAL);
   searchEt=new EditText(this);searchEt.setHint("搜索应用");searchEt.setSingleLine(true);
   searchEt.setBackground(cardBg(0xFFFFFFFF,24));searchEt.setPadding(dp(18),dp(12),dp(18),dp(12));
   searchEt.setTextColor(INK);searchEt.setHintTextColor(SUB);
@@ -858,40 +862,113 @@ public class MainActivity extends Activity{
    public void onTextChanged(CharSequence s,int a,int b,int c){filterApps(s.toString());}
    public void afterTextChanged(Editable s){}
   });
-  col.addView(searchEt);
-  drawerList=new ListView(this);drawerList.setDivider(null);
-  drawerList.setAdapter(new BaseAdapter(){
-   public int getCount(){return shownApps.size();}
-   public Object getItem(int i){return shownApps.get(i);}
-   public long getItemId(int i){return i;}
-   public View getView(int i,View cv,ViewGroup parent){
-    AppItem a=shownApps.get(i);
-    LinearLayout row=new LinearLayout(MainActivity.this);row.setOrientation(LinearLayout.HORIZONTAL);
-    row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(6),dp(8),dp(6),dp(8));
-    ImageView iv=new ImageView(MainActivity.this);iv.setImageDrawable(a.icon);
-    iv.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
-    TextView lb=new TextView(MainActivity.this);lb.setText(a.label);lb.setTextSize(16);lb.setTextColor(INK);
-    lb.setPadding(dp(14),0,0,0);
-    row.addView(iv);row.addView(lb);return row;
-   }
-  });
-  drawerList.setOnItemClickListener((p,v,i,id)->{
-   AppItem a=shownApps.get(i);
-   boolean wasAdd=addMode;int target=addTargetFolder;closeDrawer();
-   if(wasAdd){addMode=false;addTargetFolder=target;
-    if(addTargetFolder>=0&&addTargetFolder<curFolders().size()){
-     Folder f=curFolders().get(addTargetFolder);addTargetFolder=-1;
-     if(f.pkgs.contains(a.pkg))Toast.makeText(this,a.label+" 已在文件夹",Toast.LENGTH_SHORT).show();
-     else{f.pkgs.add(a.pkg);saveFolders();renderFolders();
-      Toast.makeText(this,"已放进「"+f.name+"」",Toast.LENGTH_SHORT).show();}
-    }else if(curApps().contains(a.pkg))Toast.makeText(this,a.label+" 已在桌面",Toast.LENGTH_SHORT).show();
-    else{curApps().add(a.pkg);saveHomePkgs();renderGrid();
-     Toast.makeText(this,"已添加 "+a.label,Toast.LENGTH_SHORT).show();}
-   }else launch(a);
-  });
-  drawerList.setOnItemLongClickListener((p,v,i,id)->{appInfo(shownApps.get(i));return true;});
-  col.addView(drawerList,new LinearLayout.LayoutParams(-1,0,1));
+  head.addView(searchEt,new LinearLayout.LayoutParams(0,-2,1));
+  TextView setBtn=new TextView(this);setBtn.setText("⚙");setBtn.setTextSize(20);
+  setBtn.setTextColor(ACCENT);setBtn.setGravity(Gravity.CENTER);
+  setBtn.setBackground(cardBg(0xFFFFFFFF,20));
+  LinearLayout.LayoutParams sbP=new LinearLayout.LayoutParams(dp(48),dp(48));sbP.setMargins(dp(10),0,0,0);
+  setBtn.setLayoutParams(sbP);
+  setBtn.setOnClickListener(v->drawerSettings());
+  head.addView(setBtn);
+  col.addView(head);
+  ScrollView sv=new ScrollView(this);sv.setFillViewport(true);
+  drawerGrid=new GridLayout(this);
+  drawerGrid.setPadding(0,dp(14),0,dp(20));
+  sv.addView(drawerGrid,new ScrollView.LayoutParams(-1,-2));
+  col.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
   return col;
+ }
+ int drawerCols(){return prefs().getInt("drawerCols",4);}
+ int drawerIconDp(){return prefs().getInt("drawerIcon",54);}
+ boolean showHidden(){return prefs().getBoolean("showHidden",false);}
+ java.util.Set<String> hiddenSet(){
+  java.util.Set<String> set=new HashSet<>();
+  String h=prefs().getString("hiddenApps","");
+  if(!h.isEmpty())for(String x:h.split(","))set.add(x);
+  return set;
+ }
+ void saveHidden(java.util.Set<String> set){
+  StringBuilder sb=new StringBuilder();
+  for(String x:set){if(sb.length()>0)sb.append(',');sb.append(x);}
+  prefs().edit().putString("hiddenApps",sb.toString()).apply();
+ }
+ void drawerSettings(){
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+  box.setPadding(dp(20),dp(8),dp(20),dp(8));
+  TextView colLb=new TextView(this);colLb.setText("列数  "+drawerCols());
+  colLb.setTextColor(INK);colLb.setTextSize(14);box.addView(colLb);
+  SeekBar colSb=new SeekBar(this);colSb.setMax(3);colSb.setProgress(drawerCols()-3);
+  colSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar b,int v,boolean u){
+    colLb.setText("列数  "+(v+3));
+    if(u){prefs().edit().putInt("drawerCols",v+3).apply();filterApps(searchEt.getText().toString());}
+   }
+   public void onStartTrackingTouch(SeekBar b){}
+   public void onStopTrackingTouch(SeekBar b){}
+  });
+  box.addView(colSb);
+  TextView iconLb=new TextView(this);iconLb.setText("图标大小  "+drawerIconDp());
+  iconLb.setTextColor(INK);iconLb.setTextSize(14);box.addView(iconLb);
+  SeekBar iconSb=new SeekBar(this);iconSb.setMax(32);iconSb.setProgress(drawerIconDp()-40);
+  iconSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar b,int v,boolean u){
+    iconLb.setText("图标大小  "+(v+40));
+    if(u){prefs().edit().putInt("drawerIcon",v+40).apply();filterApps(searchEt.getText().toString());}
+   }
+   public void onStartTrackingTouch(SeekBar b){}
+   public void onStopTrackingTouch(SeekBar b){}
+  });
+  box.addView(iconSb);
+  TextView sortLb=new TextView(this);sortLb.setText("排序");sortLb.setTextColor(INK);
+  sortLb.setTextSize(14);sortLb.setPadding(0,dp(10),0,dp(6));box.addView(sortLb);
+  LinearLayout sortRow=new LinearLayout(this);sortRow.setOrientation(LinearLayout.HORIZONTAL);
+  String[] sorts={"名称","最近安装","常用"};
+  for(int i=0;i<sorts.length;i++){
+   final int idx=i;
+   TextView t=new TextView(this);t.setText(sorts[i]);t.setTextSize(13);t.setGravity(Gravity.CENTER);
+   boolean sel=prefs().getInt("drawerSort",0)==i;
+   t.setTextColor(sel?0xFFFFFFFF:0xFFC25E84);
+   t.setBackground(cardBg(sel?ACCENT:0xFFFFE3EE,16));
+   t.setPadding(dp(8),dp(8),dp(8),dp(8));
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);
+   t.setLayoutParams(lp);
+   t.setOnClickListener(v->{prefs().edit().putInt("drawerSort",idx).apply();
+    filterApps(searchEt.getText().toString());
+    Toast.makeText(this,"排序："+sorts[idx],Toast.LENGTH_SHORT).show();});
+   sortRow.addView(t);
+  }
+  box.addView(sortRow);
+  LinearLayout hideRow=new LinearLayout(this);hideRow.setOrientation(LinearLayout.HORIZONTAL);
+  hideRow.setGravity(Gravity.CENTER_VERTICAL);hideRow.setPadding(0,dp(14),0,0);
+  TextView hideLb=new TextView(this);hideLb.setText("显示隐藏的应用");hideLb.setTextColor(INK);
+  hideLb.setTextSize(14);
+  hideRow.addView(hideLb,new LinearLayout.LayoutParams(0,-2,1));
+  Switch sw=new Switch(this);sw.setChecked(showHidden());
+  sw.setOnCheckedChangeListener((b,checked)->{
+   prefs().edit().putBoolean("showHidden",checked).apply();
+   filterApps(searchEt.getText().toString());});
+  hideRow.addView(sw);
+  box.addView(hideRow);
+  TextView tip=new TextView(this);tip.setText("长按应用可隐藏/取消隐藏、加到桌面");
+  tip.setTextSize(12);tip.setTextColor(SUB);tip.setPadding(0,dp(10),0,0);box.addView(tip);
+  new AlertDialog.Builder(this).setTitle("抽屉设置").setView(box)
+   .setPositiveButton("完成",null).show();
+ }
+ void drawerLongPress(AppItem a){
+  boolean hidden=hiddenSet().contains(a.pkg);
+  String[] items={hidden?"取消隐藏":"隐藏应用","添加到桌面","应用信息"};
+  new AlertDialog.Builder(this).setTitle(a.label).setItems(items,(d,w)->{
+   if(w==0){
+    java.util.Set<String> set=hiddenSet();
+    if(hidden)set.remove(a.pkg);else set.add(a.pkg);
+    saveHidden(set);filterApps(searchEt.getText().toString());
+    Toast.makeText(this,hidden?"已取消隐藏":"已隐藏 "+a.label,Toast.LENGTH_SHORT).show();
+   }else if(w==1){
+    if(curApps().contains(a.pkg))Toast.makeText(this,a.label+" 已在桌面",Toast.LENGTH_SHORT).show();
+    else{curApps().add(a.pkg);savePages();renderGrid();
+     Toast.makeText(this,"已添加 "+a.label,Toast.LENGTH_SHORT).show();}
+   }else appInfo(a);
+  }).show();
  }
  void loadAllApps(){
   allApps.clear();
@@ -904,14 +981,51 @@ public class MainActivity extends Activity{
    AppItem a=new AppItem();a.pkg=pkg;a.label=String.valueOf(ri.loadLabel(pm));a.icon=ri.loadIcon(pm);
    a.intent=new Intent(Intent.ACTION_MAIN);a.intent.addCategory(Intent.CATEGORY_LAUNCHER);
    a.intent.setComponent(new ComponentName(pkg,ri.activityInfo.name));
+   try{a.installTime=pm.getPackageInfo(pkg,0).firstInstallTime;}catch(Exception ignored){}
    allApps.add(a);
   }
-  Collections.sort(allApps,(x,y)->x.label.compareTo(y.label));
  }
  void filterApps(String s){
   shownApps.clear();String q=s.trim().toLowerCase();
-  for(AppItem a:allApps)if(q.isEmpty()||a.label.toLowerCase().contains(q))shownApps.add(a);
-  ((BaseAdapter)drawerList.getAdapter()).notifyDataSetChanged();
+  java.util.Set<String> hidden=hiddenSet();
+  for(AppItem a:allApps){
+   if(hidden.contains(a.pkg)&&!showHidden())continue;
+   if(q.isEmpty()||a.label.toLowerCase().contains(q))shownApps.add(a);
+  }
+  int sort=prefs().getInt("drawerSort",0);
+  if(sort==1)Collections.sort(shownApps,(x,y)->Long.compare(y.installTime,x.installTime));
+  else if(sort==2)Collections.sort(shownApps,(x,y)->
+   Integer.compare(prefs().getInt("use_"+y.pkg,0),prefs().getInt("use_"+x.pkg,0)));
+  else Collections.sort(shownApps,(x,y)->x.label.compareTo(y.label));
+  if(drawerGrid==null)return;
+  drawerGrid.removeAllViews();
+  int cols=drawerCols();drawerGrid.setColumnCount(cols);
+  int screenW=getResources().getDisplayMetrics().widthPixels;
+  int cellW=(screenW-dp(40))/cols;
+  for(AppItem a:shownApps){
+   FrameLayout wrap=new FrameLayout(this);
+   View cell=appCell(a,drawerIconDp());
+   if(hidden.contains(a.pkg))cell.setAlpha(0.35f);
+   wrap.addView(cell,new FrameLayout.LayoutParams(-1,-2));
+   cell.setOnClickListener(v->{
+    boolean wasAdd=addMode;int target=addTargetFolder;closeDrawer();
+    if(wasAdd){
+     if(target>=0&&target<curFolders().size()){
+      Folder f=curFolders().get(target);
+      if(!f.pkgs.contains(a.pkg)){f.pkgs.add(a.pkg);savePages();renderFolders();}
+      Toast.makeText(this,"已放进「"+f.name+"」",Toast.LENGTH_SHORT).show();
+     }else if(curApps().contains(a.pkg))
+      Toast.makeText(this,a.label+" 已在桌面",Toast.LENGTH_SHORT).show();
+     else{curApps().add(a.pkg);savePages();renderGrid();
+      Toast.makeText(this,"已添加 "+a.label,Toast.LENGTH_SHORT).show();}
+    }else launch(a);
+   });
+   cell.setOnLongClickListener(v->{drawerLongPress(a);return true;});
+   GridLayout.LayoutParams lp=new GridLayout.LayoutParams();
+   lp.width=cellW;lp.height=GridLayout.LayoutParams.WRAP_CONTENT;
+   lp.setMargins(0,dp(8),0,dp(8));
+   drawerGrid.addView(wrap,lp);
+  }
  }
  void openDrawer(){
   if(allApps.isEmpty())loadAllApps();
