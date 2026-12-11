@@ -1315,7 +1315,7 @@ public class MainActivity extends Activity{
   // cached weather first, no polling
   String cached=prefs().getString("weatherCache","");
   if(!cached.isEmpty()&&weatherTv!=null){
-   String[] cp=cached.split("\|",3);
+   String[] cp=cached.split("\\|",3);
    if(cp.length==3){weatherIconTv.setText(cp[0]);weatherTv.setText(cp[1]);weatherSubTv.setText(cp[2]);}
   }
   lastWeather=System.currentTimeMillis();
