@@ -19,11 +19,13 @@ public class MainActivity extends Activity{
  PackageManager pm; Handler handler=new Handler(Looper.getMainLooper());
  TextView clockTv,dateTv,weatherTv,weatherIconTv,weatherSubTv,calTv;
  LinearLayout homeView,drawerView,gridBox,editBar; ListView drawerList; EditText searchEt;
- boolean editMode=false,addMode=false; List<String> homePkgs=new ArrayList<>();
+ boolean editMode=false,addMode=false; int addTargetFolder=-1,expandedFolder=-1;
+ List<String> homePkgs=new ArrayList<>(); List<Folder> folders=new ArrayList<>(); LinearLayout foldersBox;
  List<AppItem> allApps=new ArrayList<>(), shownApps=new ArrayList<>();
  long lastWeather=0; float downY; long downT;
 
  static class AppItem{String label,pkg;Drawable icon;Intent intent;}
+ static class Folder{String name;List<String> pkgs=new ArrayList<>();Folder(String n){name=n;}}
  static class Entry{String label,pkg,action;Entry(String l,String p,String a){label=l;pkg=p;action=a;}}
 
  int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
@@ -114,9 +116,15 @@ public class MainActivity extends Activity{
   editBar=new LinearLayout(this);editBar.setOrientation(LinearLayout.HORIZONTAL);
   editBar.setGravity(Gravity.CENTER_VERTICAL);
   editBar.setBackground(cardBg(0xE6FFE3EE,20));editBar.setPadding(dp(14),dp(8),dp(8),dp(8));
-  TextView editHint=new TextView(this);editHint.setText("拖动排序 · 点✕移除 · 点＋添加");
+  TextView editHint=new TextView(this);editHint.setText("拖动排序/进出文件夹");
   editHint.setTextSize(12);editHint.setTextColor(0xFFC25E84);
   editBar.addView(editHint,new LinearLayout.LayoutParams(0,-2,1));
+  TextView newFolder=new TextView(this);newFolder.setText("＋文件夹");newFolder.setTextSize(13);
+  newFolder.setTextColor(0xFFC25E84);newFolder.setGravity(Gravity.CENTER);
+  newFolder.setBackground(cardBg(0xFFFFFFFF,16));newFolder.setPadding(dp(12),dp(6),dp(12),dp(6));
+  newFolder.setOnClickListener(v->createFolder());
+  LinearLayout.LayoutParams nfP=new LinearLayout.LayoutParams(-2,-2);nfP.setMargins(0,0,dp(8),0);
+  editBar.addView(newFolder,nfP);
   TextView done=new TextView(this);done.setText("完成");done.setTextSize(14);
   done.setTextColor(0xFFFFFFFF);done.setGravity(Gravity.CENTER);
   done.setBackground(cardBg(ACCENT,16));done.setPadding(dp(16),dp(6),dp(16),dp(6));
@@ -128,15 +136,27 @@ public class MainActivity extends Activity{
   // home apps grid: saved layout, long-press to drag / edit
   loadHomePkgs();
   gridBox=new LinearLayout(this);gridBox.setOrientation(LinearLayout.VERTICAL);
+  gridBox.setOnDragListener((v,ev)->{
+   if(ev.getAction()==DragEvent.ACTION_DROP){
+    String data=String.valueOf(ev.getClipData().getItemAt(0).getText());
+    String[] parts=data.split(":",3);
+    if("folder".equals(parts[0])&&parts.length==3){
+     String pkg=parts[2];int fi=Integer.parseInt(parts[1]);
+     if(fi>=0&&fi<folders.size())folders.get(fi).pkgs.remove(pkg);
+     if(!homePkgs.contains(pkg))homePkgs.add(pkg);
+     saveFolders();saveHomePkgs();renderGrid();renderFolders();
+     Toast.makeText(this,"已移到桌面",Toast.LENGTH_SHORT).show();
+    }
+   }
+   return true;
+  });
   col.addView(gridBox);
   renderGrid();
-  // folder cards
-  LinearLayout folders=new LinearLayout(this);folders.setOrientation(LinearLayout.HORIZONTAL);
-  LinearLayout.LayoutParams f1=new LinearLayout.LayoutParams(0,-2,1);f1.setMargins(0,dp(18),dp(7),0);
-  LinearLayout.LayoutParams f2=new LinearLayout.LayoutParams(0,-2,1);f2.setMargins(dp(7),dp(18),0,0);
-  folders.addView(folderCard("社交",new String[]{"微信","QQ","抖音","哔哩哔哩"}),f1);
-  folders.addView(folderCard("工具",new String[]{"Aperio","Clash","计算器","设置","文件","天气"}),f2);
-  col.addView(folders);
+  // editable folder cards
+  loadFolders();
+  foldersBox=new LinearLayout(this);foldersBox.setOrientation(LinearLayout.VERTICAL);
+  col.addView(foldersBox);
+  renderFolders();
   View spacer=new View(this);col.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
   // dock
   LinearLayout dock=new LinearLayout(this);dock.setOrientation(LinearLayout.HORIZONTAL);
@@ -167,9 +187,85 @@ public class MainActivity extends Activity{
   cell.setOnLongClickListener(v->{appInfo(a);return true;});
   return cell;
  }
- View folderCard(String name,String[] labels){
+ void loadFolders(){
+  folders.clear();
+  String json=prefs().getString("foldersJson",null);
+  if(json!=null){
+   try{
+    org.json.JSONArray arr=new org.json.JSONArray(json);
+    for(int i=0;i<arr.length();i++){
+     org.json.JSONObject o=arr.getJSONObject(i);
+     Folder f=new Folder(o.optString("name","文件夹"));
+     org.json.JSONArray pk=o.optJSONArray("pkgs");
+     if(pk!=null)for(int j=0;j<pk.length();j++)f.pkgs.add(pk.getString(j));
+     folders.add(f);
+    }
+    return;
+   }catch(Exception ignored){}
+  }
+  folders.add(defaultFolder("社交",new String[]{"微信","QQ","抖音","哔哩哔哩"}));
+  folders.add(defaultFolder("工具",new String[]{"Aperio","Clash","计算器","设置","文件","天气"}));
+  saveFolders();
+ }
+ Folder defaultFolder(String name,String[] labels){
+  Folder f=new Folder(name);
+  for(AppItem a:commonApps())for(String l:labels)if(l.equals(a.label)&&!f.pkgs.contains(a.pkg))f.pkgs.add(a.pkg);
+  return f;
+ }
+ void saveFolders(){
+  try{
+   org.json.JSONArray arr=new org.json.JSONArray();
+   for(Folder f:folders){
+    org.json.JSONObject o=new org.json.JSONObject();o.put("name",f.name);
+    org.json.JSONArray pk=new org.json.JSONArray();
+    for(String x:f.pkgs)pk.put(x);
+    o.put("pkgs",pk);arr.put(o);
+   }
+   prefs().edit().putString("foldersJson",arr.toString()).apply();
+  }catch(Exception ignored){}
+ }
+ void renderFolders(){
+  if(foldersBox==null)return;
+  foldersBox.removeAllViews();
+  for(int i=0;i<folders.size();i+=2){
+   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+   for(int j=i;j<Math.min(i+2,folders.size());j++){
+    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+    lp.setMargins(j%2==0?0:dp(7),dp(18),j%2==0?dp(7):0,0);
+    row.addView(folderCard(j),lp);
+   }
+   if(i+1>=folders.size())row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+   foldersBox.addView(row);
+  }
+ }
+ void createFolder(){
+  EditText et=new EditText(this);et.setHint("文件夹名字");et.setSingleLine(true);
+  new AlertDialog.Builder(this).setTitle("新建文件夹").setView(et)
+   .setPositiveButton("创建",(d,w)->{
+    String n=et.getText().toString().trim();if(n.isEmpty())n="文件夹";
+    folders.add(new Folder(n));saveFolders();expandedFolder=folders.size()-1;renderFolders();
+   }).setNegativeButton("取消",null).show();
+ }
+ void renameFolder(int idx){
+  EditText et=new EditText(this);et.setText(folders.get(idx).name);et.setSingleLine(true);
+  et.setSelection(et.getText().length());
+  new AlertDialog.Builder(this).setTitle("改名").setView(et)
+   .setPositiveButton("保存",(d,w)->{
+    String n=et.getText().toString().trim();if(!n.isEmpty())folders.get(idx).name=n;
+    saveFolders();renderFolders();
+   }).setNegativeButton("取消",null).show();
+ }
+ void deleteFolder(int idx){
+  Folder f=folders.remove(idx);
+  for(String pk:f.pkgs)if(!homePkgs.contains(pk))homePkgs.add(pk);
+  if(expandedFolder==idx)expandedFolder=-1;
+  saveFolders();saveHomePkgs();renderGrid();renderFolders();
+  Toast.makeText(this,"已删除文件夹，应用回到桌面",Toast.LENGTH_SHORT).show();
+ }
+ View folderCard(final int idx){
+  final Folder folder=folders.get(idx);
   List<AppItem> items=new ArrayList<>();
-  for(AppItem a:commonApps())for(String l:labels)if(l.equals(a.label))items.add(a);
+  for(String pk:folder.pkgs){AppItem a=byPkg(pk);if(a!=null)items.add(a);}
   LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(cardBg(0xCCFFFFFF,22));box.setPadding(dp(12),dp(12),dp(12),dp(12));
@@ -182,33 +278,92 @@ public class MainActivity extends Activity{
     LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(34),dp(34));
     ip.setMargins(dp(3),0,dp(3),0);row.addView(iv,ip);
     iv.setOnClickListener(v->launch(a)); // mini icon launches directly, no dialog
+    iv.setOnLongClickListener(v->{startDrag(v,"folder:"+idx+":"+a.pkg);return true;});
    }
    box.addView(row);
   }
   if(items.isEmpty()){
-   TextView empty=new TextView(this);empty.setText("暂无");empty.setTextColor(SUB);box.addView(empty);
+   TextView empty=new TextView(this);empty.setText(editMode?"拖应用进来，或点＋":"暂无");
+   empty.setTextColor(SUB);empty.setTextSize(12);box.addView(empty);
   }
   wrap.addView(box);
-  TextView lb=new TextView(this);lb.setText(name);lb.setTextSize(12);lb.setTextColor(INK);
-  lb.setGravity(Gravity.CENTER);lb.setPadding(0,dp(6),0,0);
-  wrap.addView(lb);
-  // tap folder area: expand in place (icons + labels), tap again to collapse
+  // label row; in edit mode also rename / add / delete
+  LinearLayout labelRow=new LinearLayout(this);labelRow.setOrientation(LinearLayout.HORIZONTAL);
+  labelRow.setGravity(Gravity.CENTER);labelRow.setPadding(0,dp(6),0,0);
+  TextView lb=new TextView(this);lb.setText(folder.name);lb.setTextSize(12);lb.setTextColor(INK);
+  lb.setGravity(Gravity.CENTER);
+  labelRow.addView(lb);
+  if(editMode){
+   labelRow.addView(folderBtn("改名",v->renameFolder(idx)));
+   labelRow.addView(folderBtn("＋",v->{addMode=true;addTargetFolder=idx;openDrawer();
+    Toast.makeText(this,"点一个应用放进「"+folder.name+"」",Toast.LENGTH_SHORT).show();}));
+   labelRow.addView(folderBtn("删除",v->deleteFolder(idx)));
+  }
+  wrap.addView(labelRow);
+  // expand in place
   LinearLayout expanded=new LinearLayout(this);expanded.setOrientation(LinearLayout.VERTICAL);
-  expanded.setVisibility(View.GONE);
+  expanded.setVisibility(expandedFolder==idx?View.VISIBLE:View.GONE);
   for(int i=0;i<items.size();i+=4){
    LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
    row.setPadding(0,dp(10),0,0);
    for(int j=i;j<Math.min(i+4,items.size());j++)
-    row.addView(appCell(items.get(j),44),new LinearLayout.LayoutParams(0,-2,1));
+    row.addView(folderCell(items.get(j),idx),new LinearLayout.LayoutParams(0,-2,1));
    for(int j=items.size();j<i+4;j++)
     row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
    expanded.addView(row);
   }
   wrap.addView(expanded);
-  View.OnClickListener toggle=v->expanded.setVisibility(
-   expanded.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+  View.OnClickListener toggle=v->{
+   expandedFolder=expandedFolder==idx?-1:idx;renderFolders();};
   box.setOnClickListener(toggle);lb.setOnClickListener(toggle);
+  // drop: home app or other folder's app moves into this folder
+  box.setOnDragListener((v,ev)->{
+   if(ev.getAction()==DragEvent.ACTION_DROP){
+    String data=String.valueOf(ev.getClipData().getItemAt(0).getText());
+    String[] parts=data.split(":",3);
+    if(parts.length>=2){
+     String pkg=parts[parts.length-1];
+     if("home".equals(parts[0])){homePkgs.remove(pkg);saveHomePkgs();}
+     else if("folder".equals(parts[0])&&parts.length==3){
+      int from=Integer.parseInt(parts[1]);if(from==idx)return true;
+      if(from>=0&&from<folders.size())folders.get(from).pkgs.remove(pkg);
+     }else return true;
+     if(!folder.pkgs.contains(pkg))folder.pkgs.add(pkg);
+     saveFolders();renderGrid();renderFolders();
+     Toast.makeText(this,"已放进「"+folder.name+"」",Toast.LENGTH_SHORT).show();
+    }
+   }
+   return true;
+  });
   return wrap;
+ }
+ TextView folderBtn(String s,View.OnClickListener click){
+  TextView t=new TextView(this);t.setText(s);t.setTextSize(11);t.setTextColor(0xFFC25E84);
+  t.setGravity(Gravity.CENTER);t.setBackground(cardBg(0xE6FFE3EE,12));
+  t.setPadding(dp(10),dp(3),dp(10),dp(3));
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(dp(6),0,0,0);
+  t.setLayoutParams(lp);t.setOnClickListener(click);return t;
+ }
+ View folderCell(AppItem a,int folderIdx){
+  FrameLayout wrap=new FrameLayout(this);
+  View cell=appCell(a,44);
+  wrap.addView(cell,new FrameLayout.LayoutParams(-1,-2));
+  if(editMode){
+   TextView x=new TextView(this);x.setText("✕");x.setTextSize(11);x.setTextColor(0xFFFFFFFF);
+   x.setGravity(Gravity.CENTER);x.setBackground(cardBg(0xFFF28BB4,12));
+   FrameLayout.LayoutParams xp=new FrameLayout.LayoutParams(dp(22),dp(22));
+   xp.gravity=Gravity.TOP|Gravity.END;xp.setMargins(0,0,dp(4),0);
+   wrap.addView(x,xp);
+   x.setOnClickListener(v->{folders.get(folderIdx).pkgs.remove(a.pkg);saveFolders();renderFolders();
+    Toast.makeText(this,"已从文件夹移除 "+a.label,Toast.LENGTH_SHORT).show();});
+  }
+  cell.setOnLongClickListener(v->{startDrag(v,"folder:"+folderIdx+":"+a.pkg);return true;});
+  return wrap;
+ }
+ void startDrag(View v,String data){
+  if(!editMode)setEditMode(true);
+  ClipData cd=ClipData.newPlainText("app",data);
+  v.startDragAndDrop(cd,new View.DragShadowBuilder(v),data,0);
  }
  // ---- editable home layout ----
  void loadHomePkgs(){
@@ -237,7 +392,7 @@ public class MainActivity extends Activity{
   }catch(Exception e){return null;}
  }
  void setEditMode(boolean on){
-  editMode=on;editBar.setVisibility(on?View.VISIBLE:View.GONE);renderGrid();
+  editMode=on;editBar.setVisibility(on?View.VISIBLE:View.GONE);renderGrid();renderFolders();
  }
  void renderGrid(){
   if(gridBox==null)return;
@@ -269,24 +424,29 @@ public class MainActivity extends Activity{
    x.setOnClickListener(v->{homePkgs.remove(a.pkg);saveHomePkgs();renderGrid();
     Toast.makeText(this,"已移除 "+a.label,Toast.LENGTH_SHORT).show();});
   }
-  cell.setOnLongClickListener(v->{
-   if(!editMode)setEditMode(true);
-   ClipData cd=ClipData.newPlainText("pkg",a.pkg);
-   v.startDragAndDrop(cd,new View.DragShadowBuilder(v),a.pkg,0);
-   return true;
-  });
+  cell.setOnLongClickListener(v->{startDrag(v,"home:"+a.pkg);return true;});
   wrap.setOnDragListener((v,ev)->{
    switch(ev.getAction()){
     case DragEvent.ACTION_DRAG_ENTERED:v.setScaleX(1.08f);v.setScaleY(1.08f);return true;
     case DragEvent.ACTION_DRAG_EXITED:v.setScaleX(1f);v.setScaleY(1f);return true;
     case DragEvent.ACTION_DROP:{
      v.setScaleX(1f);v.setScaleY(1f);
-     String dragged=String.valueOf(ev.getClipData().getItemAt(0).getText());
-     int from=homePkgs.indexOf(dragged);
-     if(from>=0&&from!=index){
-      homePkgs.remove(from);
-      homePkgs.add(Math.min(index,homePkgs.size()),dragged);
-      saveHomePkgs();renderGrid();
+     String data=String.valueOf(ev.getClipData().getItemAt(0).getText());
+     String[] parts=data.split(":",3);
+     String pkg=parts[parts.length-1];
+     if("folder".equals(parts[0])&&parts.length==3){
+      int fi=Integer.parseInt(parts[1]);
+      if(fi>=0&&fi<folders.size())folders.get(fi).pkgs.remove(pkg);
+      homePkgs.remove(pkg);
+      homePkgs.add(Math.min(index,homePkgs.size()),pkg);
+      saveFolders();saveHomePkgs();renderGrid();renderFolders();
+     }else{
+      int from=homePkgs.indexOf(pkg);
+      if(from>=0&&from!=index){
+       homePkgs.remove(from);
+       homePkgs.add(Math.min(index,homePkgs.size()),pkg);
+       saveHomePkgs();renderGrid();
+      }
      }
      return true;}
     case DragEvent.ACTION_DRAG_ENDED:v.setScaleX(1f);v.setScaleY(1f);return true;
@@ -305,7 +465,7 @@ public class MainActivity extends Activity{
   TextView lb=new TextView(this);lb.setText("添加");lb.setTextSize(11);lb.setTextColor(INK);
   lb.setGravity(Gravity.CENTER);lb.setPadding(0,dp(4),0,0);
   cell.addView(plus);cell.addView(lb);
-  cell.setOnClickListener(v->{addMode=true;openDrawer();
+  cell.setOnClickListener(v->{addMode=true;addTargetFolder=-1;openDrawer();
    Toast.makeText(this,"点一个应用添加到桌面",Toast.LENGTH_SHORT).show();});
   return cell;
  }
@@ -412,9 +572,15 @@ public class MainActivity extends Activity{
    }
   });
   drawerList.setOnItemClickListener((p,v,i,id)->{
-   AppItem a=shownApps.get(i);closeDrawer();
-   if(addMode){addMode=false;
-    if(homePkgs.contains(a.pkg))Toast.makeText(this,a.label+" 已在桌面",Toast.LENGTH_SHORT).show();
+   AppItem a=shownApps.get(i);
+   boolean wasAdd=addMode;int target=addTargetFolder;closeDrawer();
+   if(wasAdd){addMode=false;addTargetFolder=target;
+    if(addTargetFolder>=0&&addTargetFolder<folders.size()){
+     Folder f=folders.get(addTargetFolder);addTargetFolder=-1;
+     if(f.pkgs.contains(a.pkg))Toast.makeText(this,a.label+" 已在文件夹",Toast.LENGTH_SHORT).show();
+     else{f.pkgs.add(a.pkg);saveFolders();renderFolders();
+      Toast.makeText(this,"已放进「"+f.name+"」",Toast.LENGTH_SHORT).show();}
+    }else if(homePkgs.contains(a.pkg))Toast.makeText(this,a.label+" 已在桌面",Toast.LENGTH_SHORT).show();
     else{homePkgs.add(a.pkg);saveHomePkgs();renderGrid();
      Toast.makeText(this,"已添加 "+a.label,Toast.LENGTH_SHORT).show();}
    }else launch(a);
@@ -448,7 +614,7 @@ public class MainActivity extends Activity{
   searchEt.setText("");filterApps("");
   drawerView.setVisibility(View.VISIBLE);
  }
- void closeDrawer(){drawerView.setVisibility(View.GONE);addMode=false;}
+ void closeDrawer(){drawerView.setVisibility(View.GONE);addMode=false;addTargetFolder=-1;}
 
  // ---- clock / calendar ----
  void tick(){
