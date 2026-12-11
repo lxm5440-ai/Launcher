@@ -19,7 +19,7 @@ public class MainActivity extends Activity{
  static final int INK=0xFF4A3540, SUB=0xFFA07E8C, ACCENT=0xFFF28BB4;
  PackageManager pm; Handler handler=new Handler(Looper.getMainLooper());
  TextView clockTv,dateTv,weatherTv,weatherIconTv,weatherSubTv,calTv;
- LinearLayout homeView,drawerView,gridBox,editBar; FrameLayout rootView; BgView bgView; GridLayout drawerGrid; EditText searchEt;
+ LinearLayout homeView,drawerView,gridBox,editBar; FrameLayout rootView; BgView bgView; GridLayout drawerGrid; ScrollView drawerScroll; EditText searchEt;
  boolean editMode=false,addMode=false; int addTargetFolder=-1,expandedFolder=-1,currentPage=0;
  List<Page> pages=new ArrayList<>(); LinearLayout foldersBox,widgetBox; TextView pageDots;
  AppWidgetHost widgetHost; AppWidgetManager widgetMgr; int pendingWidgetId=-1;
@@ -67,7 +67,8 @@ public class MainActivity extends Activity{
    if(drawerView.getVisibility()!=View.VISIBLE&&Math.abs(dx)>dp(90)&&Math.abs(dy)<dp(70))
     switchPage(dx<0?1:-1);
    else if(dy<-dp(90)&&!editMode&&drawerView.getVisibility()!=View.VISIBLE)openDrawer();
-   else if(dy>dp(90)&&drawerView.getVisibility()==View.VISIBLE)closeDrawer();
+   else if(dy>dp(110)&&drawerView.getVisibility()==View.VISIBLE
+    &&(drawerScroll==null||drawerScroll.getScrollY()==0)&&downY<dp(240))closeDrawer();
   }
   return super.dispatchTouchEvent(e);
  }
@@ -871,7 +872,7 @@ public class MainActivity extends Activity{
   setBtn.setOnClickListener(v->drawerSettings());
   head.addView(setBtn);
   col.addView(head);
-  ScrollView sv=new ScrollView(this);sv.setFillViewport(true);
+  ScrollView sv=new ScrollView(this);sv.setFillViewport(true);drawerScroll=sv;
   drawerGrid=new GridLayout(this);
   drawerGrid.setPadding(0,dp(14),0,dp(20));
   sv.addView(drawerGrid,new ScrollView.LayoutParams(-1,-2));
