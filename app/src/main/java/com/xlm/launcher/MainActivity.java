@@ -1,6 +1,8 @@
 package com.xlm.launcher;
 import android.app.*;
 import android.appwidget.*;
+import android.media.*;
+import android.content.ClipboardManager;
 import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
@@ -16,7 +18,6 @@ import java.net.*;
 import java.util.*;
 
 public class MainActivity extends Activity{
- static final int INK=0xFF4A3540, SUB=0xFFA07E8C, ACCENT=0xFFF28BB4;
  PackageManager pm; Handler handler=new Handler(Looper.getMainLooper());
  TextView clockTv,dateTv,weatherTv,weatherIconTv,weatherSubTv,calTv;
  LinearLayout homeView,drawerView,gridBox,editBar; FrameLayout rootView; BgView bgView; GridLayout drawerGrid; ScrollView drawerScroll; EditText searchEt;
@@ -24,6 +25,9 @@ public class MainActivity extends Activity{
  List<Page> pages=new ArrayList<>(); LinearLayout foldersBox,widgetBox; TextView pageDots;
  AppWidgetHost widgetHost; AppWidgetManager widgetMgr; int pendingWidgetId=-1;
  float downX; int dragEdgeDir=0; boolean dragSwitchPending=false;
+ HorizontalScrollView editScroll; long lastTapT=0; float lastTapX,lastTapY;
+ Map<String,AppItem> appCache=new HashMap<>();
+ List<String> undoStack=new ArrayList<>(); String lastSaved=null; boolean undoing=false;
  List<AppItem> allApps=new ArrayList<>(), shownApps=new ArrayList<>();
  long lastWeather=0; float downY; long downT;
 
@@ -56,7 +60,8 @@ public class MainActivity extends Activity{
  }
  @Override protected void onStart(){super.onStart();try{widgetHost.startListening();}catch(Exception ignored){}}
  @Override protected void onStop(){super.onStop();try{widgetHost.stopListening();}catch(Exception ignored){}}
- @Override protected void onResume(){super.onResume();tick();if(System.currentTimeMillis()-lastWeather>30*60*1000)fetchWeather();}
+ @Override protected void onResume(){super.onResume();tick();long interval=(powerSaver()?3:1)*60*60*1000L;
+  if(System.currentTimeMillis()-lastWeather>interval)fetchWeather();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);closeDrawer();}
  @Override public void onBackPressed(){if(drawerView.getVisibility()==View.VISIBLE)closeDrawer();else if(editMode)setEditMode(false);}
  @Override public boolean dispatchTouchEvent(MotionEvent e){
@@ -64,7 +69,17 @@ public class MainActivity extends Activity{
   if(e.getAction()==MotionEvent.ACTION_UP&&System.currentTimeMillis()-downT<600){
    float dy=e.getY()-downY;
    float dx=e.getX()-downX;
-   if(drawerView.getVisibility()!=View.VISIBLE&&Math.abs(dx)>dp(90)&&Math.abs(dy)<dp(70))
+   if(drawerView.getVisibility()!=View.VISIBLE&&Math.abs(dx)<dp(24)&&Math.abs(dy)<dp(24)){
+    long now=System.currentTimeMillis();
+    if(prefs().getBoolean("gestureDoubleTap",true)&&now-lastTapT<350
+     &&Math.abs(e.getX()-lastTapX)<dp(60)&&Math.abs(e.getY()-lastTapY)<dp(60)){
+     lastTapT=0;openDrawer();
+     if(searchEt!=null)searchEt.requestFocus();
+    }else{lastTapT=now;lastTapX=e.getX();lastTapY=e.getY();}
+   }
+   if(drawerView.getVisibility()!=View.VISIBLE&&prefs().getBoolean("gestureSwipeDown",true)
+    &&dy>dp(110)&&Math.abs(dx)<dp(70)&&downY<dp(300))expandNotifications();
+   else if(drawerView.getVisibility()!=View.VISIBLE&&Math.abs(dx)>dp(90)&&Math.abs(dy)<dp(70))
     switchPage(dx<0?1:-1);
    else if(dy<-dp(90)&&!editMode&&drawerView.getVisibility()!=View.VISIBLE)openDrawer();
    else if(dy>dp(110)&&drawerView.getVisibility()==View.VISIBLE
@@ -85,10 +100,18 @@ public class MainActivity extends Activity{
   if(ev.getAction()==DragEvent.ACTION_DRAG_ENDED)dragSwitchPending=false;
   return super.dispatchDragEvent(ev);
  }
+ void expandNotifications(){
+  try{
+   Object sb=getSystemService("statusbar");
+   java.lang.reflect.Method m=sb.getClass().getMethod("expandNotificationsPanel");
+   m.invoke(sb);
+  }catch(Exception e){Toast.makeText(this,"此系统不支持下滑通知",Toast.LENGTH_SHORT).show();}
+ }
  void switchPage(int delta){
   int np=currentPage+delta;
   if(np<0||np>=pages.size())return;
   currentPage=np;expandedFolder=-1;renderAll();
+  if(animOn()&&homeView!=null){homeView.setAlpha(0.4f);homeView.animate().alpha(1f).setDuration(180).start();}
   Toast.makeText(this,"第 "+(currentPage+1)+" 页 / 共 "+pages.size()+" 页",Toast.LENGTH_SHORT).show();
  }
  void renderAll(){renderWidgets();renderGrid();renderFolders();updateDots();}
@@ -96,7 +119,7 @@ public class MainActivity extends Activity{
   if(pageDots==null)return;
   StringBuilder sb=new StringBuilder();
   for(int i=0;i<pages.size();i++)sb.append(i==currentPage?"● ":"○ ");
-  pageDots.setText(sb.toString().trim());
+  pageDots.setText(sb.toString().trim()+"  "+(currentPage+1)+"/"+pages.size());
  }
  TextView editBtn(String s,View.OnClickListener click){
   TextView t=new TextView(this);t.setText(s);t.setTextSize(12);t.setTextColor(0xFFC25E84);
@@ -120,6 +143,30 @@ public class MainActivity extends Activity{
   expandedFolder=-1;savePages();renderAll();
   Toast.makeText(this,"已删除该页，应用移到当前页",Toast.LENGTH_SHORT).show();
  }
+ // ---- themes ----
+ // name, base, grad2, grad3, ink, sub, accent, cardRgb
+ static final Object[][] THEMES={
+  {"粉色可爱",0xFFFFF6EC,0xFFFFE9F0,0xFFF1E6F7,0xFF4A3540,0xFFA07E8C,0xFFF28BB4,0xFFFFF8EE},
+  {"蓝色卡片",0xFFEAF3FF,0xFFDCEBFF,0xFFF3F8FF,0xFF24344D,0xFF7A8CA8,0xFF4A90D9,0xFFFFFFFF},
+  {"深色信息",0xFF17181F,0xFF22232E,0xFF2B2D3A,0xFFF2F2F7,0xFFA8AAB8,0xFF7CC4FF,0xFF2E3040},
+  {"星轨",0xFFF4F1FA,0xFFE9E4F7,0xFFFFF3E6,0xFF3D3654,0xFF8B84A8,0xFF8B7CC8,0xFFFFFFFF},
+  {"极简白",0xFFFFFFFF,0xFFF7F7F7,0xFFFFFFFF,0xFF222222,0xFF999999,0xFF333333,0xFFFFFFFF},
+  {"薄荷清新",0xFFEAF7F0,0xFFDFF3E8,0xFFF6FFFA,0xFF24473A,0xFF7FA396,0xFF3DBE8B,0xFFFFFFFF},
+  {"暖橙治愈",0xFFFFF3E0,0xFFFFE8CC,0xFFFFF8EE,0xFF4D3824,0xFFA88A6E,0xFFF2994A,0xFFFFFBF2}};
+ int themeIdx(){
+  int idx=Math.min(prefs().getInt("theme",0),THEMES.length-1);
+  if(prefs().getBoolean("autoDark",false)){
+   int h=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+   if(h>=19||h<7)return 2;
+  }
+  return idx;
+ }
+ int themeColor(int col){return (Integer)THEMES[themeIdx()][col];}
+ int ink(){return themeColor(4);}
+ int sub(){return themeColor(5);}
+ int accent(){return themeColor(6);}
+ boolean powerSaver(){return prefs().getBoolean("powerSaver",false);}
+ boolean animOn(){return prefs().getBoolean("anim",true)&&!powerSaver();}
  // ---- appearance ----
  static final int[] BASE_COLORS={0xFFFFF6EC,0xFFFFF1F4,0xFFEAF7F0,0xFFEAF3FF,0xFFF3EFFF,0xFFFFF3E0};
  static final String[] BASE_NAMES={"奶油粉","樱花粉","薄荷绿","天空蓝","香芋紫","暖橙"};
@@ -128,28 +175,66 @@ public class MainActivity extends Activity{
   int a=Math.max(0,Math.min(255,pct*255/100));
   return (a<<24)|(rgb&0x00FFFFFF);
  }
- int cardColor(int rgb){return withAlpha(rgb,alphaPct("alphaCard",90));}
+ int cardColor(int rgb){return withAlpha(themeIdx()==2?themeColor(7):rgb,alphaPct("alphaCard",90));}
  int dockColor(int rgb){return withAlpha(rgb,alphaPct("alphaDock",70));}
  int folderColor(int rgb){return withAlpha(rgb,alphaPct("alphaFolder",80));}
- int baseColor(){return BASE_COLORS[Math.min(prefs().getInt("baseColor",0),BASE_COLORS.length-1)];}
+ int baseColor(){return prefs().contains("baseColor")?BASE_COLORS[Math.min(prefs().getInt("baseColor",0),BASE_COLORS.length-1)]:themeColor(1);}
  void refreshHome(){
   if(rootView==null)return;
   rootView.removeView(homeView);
   homeView=buildHome();
   rootView.addView(homeView,1,new FrameLayout.LayoutParams(-1,-1));
-  if(editMode)editBar.setVisibility(View.VISIBLE);
+  if(editMode&&editScroll!=null)editScroll.setVisibility(View.VISIBLE);
   bgView.invalidate();tick();
  }
  void appearanceDialog(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setPadding(dp(20),dp(8),dp(20),dp(8));
+  TextView thLb=new TextView(this);thLb.setText("预设主题（一键切换）");
+  thLb.setTextColor(ink());thLb.setTextSize(14);box.addView(thLb);
+  HorizontalScrollView thScroll=new HorizontalScrollView(this);
+  LinearLayout thRow=new LinearLayout(this);thRow.setOrientation(LinearLayout.HORIZONTAL);
+  thRow.setPadding(0,dp(8),0,dp(12));
+  for(int i=0;i<THEMES.length;i++){
+   final int idx=i;
+   LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);
+   item.setGravity(Gravity.CENTER);
+   TextView sw=new TextView(this);sw.setText(prefs().getInt("theme",0)==i?"✓":"");
+   sw.setGravity(Gravity.CENTER);sw.setTextColor((Integer)THEMES[i][6]);sw.setTextSize(18);
+   GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+    new int[]{(Integer)THEMES[i][1],(Integer)THEMES[i][3]});
+   g.setCornerRadius(dp(16));g.setStroke(dp(1),0xFFE8C9D4);sw.setBackground(g);
+   sw.setLayoutParams(new LinearLayout.LayoutParams(dp(64),dp(72)));
+   TextView nm=new TextView(this);nm.setText((String)THEMES[i][0]);nm.setTextSize(11);
+   nm.setTextColor(ink());nm.setGravity(Gravity.CENTER);nm.setPadding(0,dp(4),0,0);
+   item.addView(sw);item.addView(nm);
+   LinearLayout.LayoutParams ilp=new LinearLayout.LayoutParams(-2,-2);ilp.setMargins(dp(4),0,dp(4),0);
+   item.setLayoutParams(ilp);
+   item.setOnClickListener(v->{
+    prefs().edit().putInt("theme",idx).remove("baseColor").remove("bgImage").apply();
+    Toast.makeText(this,"主题："+THEMES[idx][0],Toast.LENGTH_SHORT).show();
+    if(prefs().getBoolean("syncWallpaper",false))syncSystemWallpaper();
+    refreshHome();});
+   thRow.addView(item);
+  }
+  thScroll.addView(thRow);box.addView(thScroll);
+  LinearLayout wpRow=new LinearLayout(this);wpRow.setOrientation(LinearLayout.HORIZONTAL);
+  wpRow.addView(editBtn("选相册图片",v->pickWallpaper()));
+  wpRow.addView(editBtn("清除图片",v->{prefs().edit().remove("bgImage").apply();bgView.invalidate();}));
+  TextView syncLb=new TextView(this);syncLb.setText("同步系统壁纸");syncLb.setTextSize(13);
+  syncLb.setTextColor(ink());wpRow.addView(syncLb);
+  Switch syncSw=new Switch(this);syncSw.setChecked(prefs().getBoolean("syncWallpaper",false));
+  syncSw.setOnCheckedChangeListener((b,c)->{prefs().edit().putBoolean("syncWallpaper",c).apply();
+   if(c)syncSystemWallpaper();});
+  wpRow.addView(syncSw);
+  box.addView(wpRow);
   String[][] rows={{"背景透明度","alphaBg","100"},{"卡片透明度","alphaCard","90"},
    {"Dock透明度","alphaDock","70"},{"文件夹透明度","alphaFolder","80"}};
   for(String[] r:rows){
    final String key=r[1];
    TextView lb=new TextView(this);
    lb.setText(r[0]+"  "+alphaPct(key,Integer.parseInt(r[2]))+"%");
-   lb.setTextColor(INK);lb.setTextSize(14);box.addView(lb);
+   lb.setTextColor(ink());lb.setTextSize(14);box.addView(lb);
    SeekBar sb=new SeekBar(this);sb.setMax(100);
    sb.setProgress(alphaPct(key,Integer.parseInt(r[2])));
    sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -162,13 +247,13 @@ public class MainActivity extends Activity{
    });
    box.addView(sb);
   }
-  TextView cl=new TextView(this);cl.setText("底色");cl.setTextColor(INK);cl.setTextSize(14);
+  TextView cl=new TextView(this);cl.setText("底色");cl.setTextColor(ink());cl.setTextSize(14);
   cl.setPadding(0,dp(10),0,dp(6));box.addView(cl);
   LinearLayout swatches=new LinearLayout(this);swatches.setOrientation(LinearLayout.HORIZONTAL);
   for(int i=0;i<BASE_COLORS.length;i++){
    final int idx=i;
    TextView sw=new TextView(this);sw.setText(prefs().getInt("baseColor",0)==i?"✓":"");
-   sw.setGravity(Gravity.CENTER);sw.setTextColor(ACCENT);sw.setTextSize(16);
+   sw.setGravity(Gravity.CENTER);sw.setTextColor(accent());sw.setTextSize(16);
    GradientDrawable g=new GradientDrawable();g.setColor(BASE_COLORS[i]);
    g.setCornerRadius(dp(14));g.setStroke(dp(1),0xFFE8C9D4);
    sw.setBackground(g);
@@ -183,6 +268,123 @@ public class MainActivity extends Activity{
   new AlertDialog.Builder(this).setTitle("外观设置").setView(sv)
    .setPositiveButton("完成",null).show();
  }
+ void pickWallpaper(){
+  Intent it=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+  it.setType("image/*");it.addCategory(Intent.CATEGORY_OPENABLE);
+  it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+  try{startActivityForResult(it,2004);}catch(Exception e){
+   Toast.makeText(this,"打不开相册",Toast.LENGTH_SHORT).show();}
+ }
+ void syncSystemWallpaper(){
+  new Thread(()->{
+   try{
+    WallpaperManager wm=WallpaperManager.getInstance(this);
+    String uri=prefs().getString("bgImage",null);
+    if(uri!=null){
+     try(InputStream in=getContentResolver().openInputStream(Uri.parse(uri))){
+      wm.setStream(in);
+     }
+    }else{
+     Bitmap bm=Bitmap.createBitmap(720,1280,Bitmap.Config.ARGB_8888);
+     Canvas cv=new Canvas(bm);Paint pp=new Paint();
+     pp.setShader(new LinearGradient(0,0,720,1280,
+      new int[]{themeColor(1),themeColor(2),themeColor(3)},null,Shader.TileMode.CLAMP));
+     cv.drawRect(0,0,720,1280,pp);
+     wm.setBitmap(bm);bm.recycle();
+    }
+    handler.post(()->Toast.makeText(this,"系统壁纸已同步",Toast.LENGTH_SHORT).show());
+   }catch(Exception e){
+    handler.post(()->Toast.makeText(this,"同步壁纸失败",Toast.LENGTH_SHORT).show());
+   }
+  }).start();
+ }
+ void moreSettings(){
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+  box.setPadding(dp(20),dp(8),dp(20),dp(8));
+  addSeek(box,"桌面列数","homeCols",4,3,3);
+  addSeek(box,"桌面行数(间距)","homeRows",3,2,3);
+  addSeek(box,"图标大小","homeIcon",56,44,24);
+  addSeek(box,"Dock数量","dockCount",5,3,4);
+  addSwitch(box,"显示应用标签","showLabels",true);
+  addSwitch(box,"24小时时钟","clock24",true);
+  addSwitch(box,"深色自动(19点-7点)","autoDark",false);
+  addSwitch(box,"动画","anim",true);
+  addSwitch(box,"省电模式(天气3小时/无装饰动画)","powerSaver",false);
+  addSwitch(box,"双击打开搜索","gestureDoubleTap",true);
+  addSwitch(box,"下滑打开通知","gestureSwipeDown",true);
+  LinearLayout row1=new LinearLayout(this);row1.setOrientation(LinearLayout.HORIZONTAL);
+  row1.setPadding(0,dp(14),0,0);
+  row1.addView(editBtn("常用排序",v->{
+   Collections.sort(curApps(),(x,y)->
+    Integer.compare(prefs().getInt("use_"+y,0),prefs().getInt("use_"+x,0)));
+   savePages();renderGrid();Toast.makeText(this,"已按常用排序",Toast.LENGTH_SHORT).show();}));
+  row1.addView(editBtn("名称排序",v->{
+   Collections.sort(curApps(),(x,y)->{
+    AppItem a=byPkg(x),b=byPkg(y);
+    return (a==null?x:a.label).compareTo(b==null?y:b.label);});
+   savePages();renderGrid();}));
+  box.addView(row1);
+  LinearLayout row2=new LinearLayout(this);row2.setOrientation(LinearLayout.HORIZONTAL);
+  row2.setPadding(0,dp(10),0,0);
+  row2.addView(editBtn("备份布局",v->{
+   prefs().edit().putString("backupJson",prefs().getString("pagesJson","")).apply();
+   ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+   cm.setPrimaryClip(ClipData.newPlainText("layout",prefs().getString("pagesJson","")));
+   Toast.makeText(this,"已备份并复制到剪贴板",Toast.LENGTH_SHORT).show();}));
+  row2.addView(editBtn("恢复备份",v->{
+   String b=prefs().getString("backupJson","");
+   if(b.isEmpty()){Toast.makeText(this,"还没有备份",Toast.LENGTH_SHORT).show();return;}
+   prefs().edit().putString("pagesJson",b).apply();loadPages();renderAll();
+   Toast.makeText(this,"已恢复备份",Toast.LENGTH_SHORT).show();}));
+  row2.addView(editBtn("剪贴板导入",v->{
+   ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+   try{
+    String t=String.valueOf(cm.getPrimaryClip().getItemAt(0).getText());
+    new org.json.JSONArray(t);
+    prefs().edit().putString("pagesJson",t).apply();loadPages();renderAll();
+    Toast.makeText(this,"已导入布局",Toast.LENGTH_SHORT).show();
+   }catch(Exception e){Toast.makeText(this,"剪贴板不是布局数据",Toast.LENGTH_SHORT).show();}
+  }));
+  box.addView(row2);
+  LinearLayout row3=new LinearLayout(this);row3.setOrientation(LinearLayout.HORIZONTAL);
+  row3.setPadding(0,dp(10),0,0);
+  row3.addView(editBtn("重置预设",v->new AlertDialog.Builder(this).setTitle("重置预设？")
+   .setMessage("页面、文件夹、小组件和外观恢复默认")
+   .setPositiveButton("重置",(d,w)->{
+    for(Page pg:pages)for(WidgetItem wi:pg.widgets)widgetHost.deleteAppWidgetId(wi.id);
+    prefs().edit().remove("pagesJson").remove("homeApps").remove("foldersJson")
+     .remove("theme").remove("baseColor").remove("bgImage").apply();
+    currentPage=0;loadPages();refreshHome();
+    Toast.makeText(this,"已重置",Toast.LENGTH_SHORT).show();})
+   .setNegativeButton("取消",null).show()));
+  box.addView(row3);
+  ScrollView sv=new ScrollView(this);sv.addView(box);
+  new AlertDialog.Builder(this).setTitle("更多设置").setView(sv)
+   .setPositiveButton("完成",null).show();
+ }
+ void addSeek(LinearLayout box,String label,String key,int def,int min,int range){
+  TextView lb=new TextView(this);lb.setText(label+"  "+prefs().getInt(key,def));
+  lb.setTextColor(ink());lb.setTextSize(14);box.addView(lb);
+  SeekBar sb=new SeekBar(this);sb.setMax(range);sb.setProgress(prefs().getInt(key,def)-min);
+  sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar b,int v,boolean u){
+    lb.setText(label+"  "+(v+min));
+    if(u)prefs().edit().putInt(key,v+min).apply();
+   }
+   public void onStartTrackingTouch(SeekBar b){}
+   public void onStopTrackingTouch(SeekBar b){refreshHome();}
+  });
+  box.addView(sb);
+ }
+ void addSwitch(LinearLayout box,String label,String key,boolean def){
+  LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+  row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(8),0,0);
+  TextView lb=new TextView(this);lb.setText(label);lb.setTextColor(ink());lb.setTextSize(14);
+  row.addView(lb,new LinearLayout.LayoutParams(0,-2,1));
+  Switch sw=new Switch(this);sw.setChecked(prefs().getBoolean(key,def));
+  sw.setOnCheckedChangeListener((b,c)->{prefs().edit().putBoolean(key,c).apply();refreshHome();});
+  row.addView(sw);box.addView(row);
+ }
  LinearLayout buildHome(){
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
   col.setPadding(dp(18),dp(50),dp(18),dp(14));
@@ -195,10 +397,10 @@ public class MainActivity extends Activity{
   TextView heart=new TextView(this);heart.setText("♥");heart.setTextSize(16);
   heart.setTextColor(0xFFF2B8C6);heart.setGravity(Gravity.CENTER);
   clockCard.addView(heart);
-  clockTv=new TextView(this);clockTv.setTextSize(46);clockTv.setTextColor(INK);
+  clockTv=new TextView(this);clockTv.setTextSize(46);clockTv.setTextColor(ink());
   clockTv.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));clockTv.setGravity(Gravity.CENTER);
   clockCard.addView(clockTv);
-  dateTv=new TextView(this);dateTv.setTextSize(13);dateTv.setTextColor(SUB);dateTv.setGravity(Gravity.CENTER);
+  dateTv=new TextView(this);dateTv.setTextSize(13);dateTv.setTextColor(sub());dateTv.setGravity(Gravity.CENTER);
   clockCard.addView(dateTv);
   clockCard.setOnClickListener(v->openEntry(new Entry("时钟","com.sec.android.app.clockpackage",AlarmClock.ACTION_SHOW_ALARMS)));
   top.addView(clockCard,new LinearLayout.LayoutParams(0,-2,1.15f));
@@ -208,10 +410,10 @@ public class MainActivity extends Activity{
   weatherIconTv.setGravity(Gravity.CENTER);
   weatherBox.addView(weatherIconTv);
   weatherTv=new TextView(this);weatherTv.setText("--°");weatherTv.setTextSize(36);
-  weatherTv.setTextColor(INK);weatherTv.setGravity(Gravity.CENTER);
+  weatherTv.setTextColor(ink());weatherTv.setGravity(Gravity.CENTER);
   weatherBox.addView(weatherTv);
   weatherSubTv=new TextView(this);weatherSubTv.setText("天气加载中…");weatherSubTv.setTextSize(13);
-  weatherSubTv.setTextColor(SUB);weatherSubTv.setGravity(Gravity.CENTER);
+  weatherSubTv.setTextColor(sub());weatherSubTv.setGravity(Gravity.CENTER);
   weatherBox.addView(weatherSubTv);
   weatherBox.setOnClickListener(v->fetchWeather());
   weatherBox.setOnLongClickListener(v->{changeCity();return true;});
@@ -224,9 +426,9 @@ public class MainActivity extends Activity{
   search.setBackground(cardBg(cardColor(0xFFFFFFFF),26));search.setPadding(dp(18),dp(13),dp(18),dp(13));
   TextView sIcon=new TextView(this);sIcon.setText("🔍");sIcon.setTextSize(16);
   search.addView(sIcon);
-  TextView sHint=new TextView(this);sHint.setText("  搜索应用");sHint.setTextSize(15);sHint.setTextColor(SUB);
+  TextView sHint=new TextView(this);sHint.setText("  搜索应用");sHint.setTextSize(15);sHint.setTextColor(sub());
   search.addView(sHint,new LinearLayout.LayoutParams(0,-2,1));
-  TextView sHeart=new TextView(this);sHeart.setText("♥");sHeart.setTextSize(15);sHeart.setTextColor(ACCENT);
+  TextView sHeart=new TextView(this);sHeart.setText("♥");sHeart.setTextSize(15);sHeart.setTextColor(accent());
   search.addView(sHeart);
   search.setOnClickListener(v->openDrawer());
   LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.setMargins(0,dp(18),0,0);
@@ -250,6 +452,8 @@ public class MainActivity extends Activity{
   editBar.addView(editBtn("删页",v->deletePage()));
   editBar.addView(editBtn("＋组件",v->pickWidget()));
   editBar.addView(editBtn("外观",v->appearanceDialog()));
+  editBar.addView(editBtn("更多",v->moreSettings()));
+  editBar.addView(editBtn("撤销",v->undo()));
   TextView newFolder=new TextView(this);newFolder.setText("＋文件夹");newFolder.setTextSize(13);
   newFolder.setTextColor(0xFFC25E84);newFolder.setGravity(Gravity.CENTER);
   newFolder.setBackground(cardBg(0xFFFFFFFF,16));newFolder.setPadding(dp(12),dp(6),dp(12),dp(6));
@@ -258,12 +462,14 @@ public class MainActivity extends Activity{
   editBar.addView(newFolder,nfP);
   TextView done=new TextView(this);done.setText("完成");done.setTextSize(14);
   done.setTextColor(0xFFFFFFFF);done.setGravity(Gravity.CENTER);
-  done.setBackground(cardBg(ACCENT,16));done.setPadding(dp(16),dp(6),dp(16),dp(6));
+  done.setBackground(cardBg(accent(),16));done.setPadding(dp(16),dp(6),dp(16),dp(6));
   done.setOnClickListener(v->setEditMode(false));
   editBar.addView(done);
-  editBar.setVisibility(View.GONE);
+  editScroll=new HorizontalScrollView(this);editScroll.setHorizontalScrollBarEnabled(false);
+  editScroll.addView(editBar);
+  editScroll.setVisibility(editMode?View.VISIBLE:View.GONE);
   LinearLayout.LayoutParams ebP=new LinearLayout.LayoutParams(-1,-2);ebP.setMargins(0,dp(12),0,0);
-  col.addView(editBar,ebP);
+  col.addView(editScroll,ebP);
   // home apps grid: saved layout, long-press to drag / edit
   loadPages();
   widgetBox=new LinearLayout(this);widgetBox.setOrientation(LinearLayout.VERTICAL);
@@ -291,28 +497,35 @@ public class MainActivity extends Activity{
   foldersBox=new LinearLayout(this);foldersBox.setOrientation(LinearLayout.VERTICAL);
   col.addView(foldersBox);
   renderFolders();
-  pageDots=new TextView(this);pageDots.setTextSize(12);pageDots.setTextColor(ACCENT);
+  pageDots=new TextView(this);pageDots.setTextSize(12);pageDots.setTextColor(accent());
   pageDots.setGravity(Gravity.CENTER);pageDots.setPadding(0,dp(10),0,0);
   col.addView(pageDots);updateDots();
   View spacer=new View(this);
   spacer.setOnLongClickListener(v->{pickWidget();return true;});col.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
-  // dock
+  // dock (count configurable)
   LinearLayout dock=new LinearLayout(this);dock.setOrientation(LinearLayout.HORIZONTAL);
   dock.setGravity(Gravity.CENTER_VERTICAL);
-  dock.setBackground(cardBg(dockColor(0xFFFFFFFF),30));dock.setPadding(dp(12),dp(10),dp(12),dp(10));
+  dock.setBackground(cardBg(dockColor(themeIdx()==2?themeColor(7):0xFFFFFFFF),30));
+  dock.setPadding(dp(12),dp(10),dp(12),dp(10));
+  Entry[] dockEntries={
+   new Entry("电话","com.samsung.android.dialer",Intent.ACTION_DIAL),
+   new Entry("信息","com.samsung.android.messaging",Intent.ACTION_SENDTO),
+   new Entry("浏览器","com.sec.android.app.sbrowser",Intent.ACTION_VIEW),
+   new Entry("相机","com.sec.android.app.camera",MediaStore.ACTION_IMAGE_CAPTURE),
+   new Entry("相册","com.sec.android.gallery3d",Intent.ACTION_VIEW),
+   new Entry("设置","com.android.settings",Settings.ACTION_SETTINGS)};
+  int dockCount=prefs().getInt("dockCount",5);
   List<AppItem> dockApps=new ArrayList<>();
-  addIf(dockApps,new Entry("电话","com.samsung.android.dialer",Intent.ACTION_DIAL));
-  addIf(dockApps,new Entry("信息","com.samsung.android.messaging",Intent.ACTION_SENDTO));
-  for(AppItem a:dockApps)dock.addView(dockCell(a),new LinearLayout.LayoutParams(0,-2,1));
+  for(Entry e:dockEntries)addIf(dockApps,e);
+  int show=Math.min(Math.max(2,dockCount-1),dockApps.size());
+  int half=show/2;
+  for(int i=0;i<half;i++)dock.addView(dockCell(dockApps.get(i)),new LinearLayout.LayoutParams(0,-2,1));
   LinearLayout all=new LinearLayout(this);all.setOrientation(LinearLayout.VERTICAL);all.setGravity(Gravity.CENTER);
-  TextView dots=new TextView(this);dots.setText("⠿");dots.setTextSize(32);dots.setTextColor(ACCENT);
+  TextView dots=new TextView(this);dots.setText("⠿");dots.setTextSize(32);dots.setTextColor(accent());
   dots.setGravity(Gravity.CENTER);dots.setLayoutParams(new LinearLayout.LayoutParams(dp(54),dp(54)));
   all.addView(dots);all.setOnClickListener(v->openDrawer());
   dock.addView(all,new LinearLayout.LayoutParams(0,-2,1));
-  List<AppItem> dock2=new ArrayList<>();
-  addIf(dock2,new Entry("浏览器","com.sec.android.app.sbrowser",Intent.ACTION_VIEW));
-  addIf(dock2,new Entry("相机","com.sec.android.app.camera",MediaStore.ACTION_IMAGE_CAPTURE));
-  for(AppItem a:dock2)dock.addView(dockCell(a),new LinearLayout.LayoutParams(0,-2,1));
+  for(int i=half;i<show;i++)dock.addView(dockCell(dockApps.get(i)),new LinearLayout.LayoutParams(0,-2,1));
   col.addView(dock);
   return col;
  }
@@ -404,10 +617,24 @@ public class MainActivity extends Activity{
     }
     o.put("widgets",wi);arr.put(o);
    }
-   prefs().edit().putString("pagesJson",arr.toString()).apply();
+   String json=arr.toString();
+   if(!undoing&&lastSaved!=null&&!lastSaved.equals(json)){
+    undoStack.add(lastSaved);
+    if(undoStack.size()>20)undoStack.remove(0);
+   }
+   lastSaved=json;
+   prefs().edit().putString("pagesJson",json).apply();
   }catch(Exception ignored){}
  }
  void saveFolders(){savePages();}
+ void undo(){
+  if(undoStack.isEmpty()){Toast.makeText(this,"没有可撤销的",Toast.LENGTH_SHORT).show();return;}
+  String prev=undoStack.remove(undoStack.size()-1);
+  undoing=true;lastSaved=prev;
+  prefs().edit().putString("pagesJson",prev).apply();
+  loadPages();undoing=false;renderAll();
+  Toast.makeText(this,"已撤销",Toast.LENGTH_SHORT).show();
+ }
  void renderFolders(){
   if(foldersBox==null)return;
   foldersBox.removeAllViews();
@@ -468,13 +695,13 @@ public class MainActivity extends Activity{
   }
   if(items.isEmpty()){
    TextView empty=new TextView(this);empty.setText(editMode?"拖应用进来，或点＋":"暂无");
-   empty.setTextColor(SUB);empty.setTextSize(12);box.addView(empty);
+   empty.setTextColor(sub());empty.setTextSize(12);box.addView(empty);
   }
   wrap.addView(box);
   // label row; in edit mode also rename / add / delete
   LinearLayout labelRow=new LinearLayout(this);labelRow.setOrientation(LinearLayout.HORIZONTAL);
   labelRow.setGravity(Gravity.CENTER);labelRow.setPadding(0,dp(6),0,0);
-  TextView lb=new TextView(this);lb.setText(folder.name);lb.setTextSize(12);lb.setTextColor(INK);
+  TextView lb=new TextView(this);lb.setText(folder.name);lb.setTextSize(12);lb.setTextColor(ink());
   lb.setGravity(Gravity.CENTER);
   labelRow.addView(lb);
   if(editMode){
@@ -552,37 +779,39 @@ public class MainActivity extends Activity{
  // ---- editable home layout ----
  void saveHomePkgs(){savePages();}
  AppItem byPkg(String pkg){
+  AppItem cached=appCache.get(pkg);if(cached!=null)return cached;
   try{
    Intent li=pm.getLaunchIntentForPackage(pkg);if(li==null)return null;
    ApplicationInfo ai=pm.getApplicationInfo(pkg,0);
    AppItem a=new AppItem();a.pkg=pkg;a.intent=li;
    a.label=String.valueOf(pm.getApplicationLabel(ai));a.icon=pm.getApplicationIcon(ai);
-   return a;
+   appCache.put(pkg,a);return a;
   }catch(Exception e){return null;}
  }
  void setEditMode(boolean on){
-  editMode=on;editBar.setVisibility(on?View.VISIBLE:View.GONE);renderAll();
+  editMode=on;if(editScroll!=null)editScroll.setVisibility(on?View.VISIBLE:View.GONE);renderAll();
  }
  void renderGrid(){
   if(gridBox==null)return;
   gridBox.removeAllViews();
   List<AppItem> grid=new ArrayList<>();
   for(String pk:curApps()){AppItem a=byPkg(pk);if(a!=null)grid.add(a);}
+  int cols=prefs().getInt("homeCols",4);
   int total=grid.size()+(editMode?1:0);
-  for(int i=0;i<total;i+=4){
+  for(int i=0;i<total;i+=cols){
    LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-   row.setPadding(0,dp(16),0,0);
-   for(int j=i;j<Math.min(i+4,total);j++){
+   row.setPadding(0,dp(Math.max(6,28-prefs().getInt("homeRows",3)*4)),0,0);
+   for(int j=i;j<Math.min(i+cols,total);j++){
     if(j<grid.size())row.addView(homeCell(grid.get(j),j),new LinearLayout.LayoutParams(0,-2,1));
     else row.addView(addCell(),new LinearLayout.LayoutParams(0,-2,1));
    }
-   for(int j=total;j<i+4;j++)row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+   for(int j=total;j<i+cols;j++)row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
    gridBox.addView(row);
   }
  }
  View homeCell(AppItem a,int index){
   FrameLayout wrap=new FrameLayout(this);
-  View cell=appCell(a,56);
+  View cell=appCell(a,prefs().getInt("homeIcon",56));
   wrap.addView(cell,new FrameLayout.LayoutParams(-1,-2));
   if(editMode){
    TextView x=new TextView(this);x.setText("✕");x.setTextSize(12);x.setTextColor(0xFFFFFFFF);
@@ -596,7 +825,7 @@ public class MainActivity extends Activity{
   cell.setOnLongClickListener(v->{startDrag(v,"home:"+a.pkg);return true;});
   wrap.setOnDragListener((v,ev)->{
    switch(ev.getAction()){
-    case DragEvent.ACTION_DRAG_ENTERED:v.setScaleX(1.08f);v.setScaleY(1.08f);return true;
+    case DragEvent.ACTION_DRAG_ENTERED:if(animOn()){v.setScaleX(1.08f);v.setScaleY(1.08f);}return true;
     case DragEvent.ACTION_DRAG_EXITED:v.setScaleX(1f);v.setScaleY(1f);return true;
     case DragEvent.ACTION_DROP:{
      v.setScaleX(1f);v.setScaleY(1f);
@@ -628,17 +857,17 @@ public class MainActivity extends Activity{
   LinearLayout cell=new LinearLayout(this);cell.setOrientation(LinearLayout.VERTICAL);
   cell.setGravity(Gravity.CENTER);
   TextView plus=new TextView(this);plus.setText("＋");plus.setTextSize(28);
-  plus.setTextColor(ACCENT);plus.setGravity(Gravity.CENTER);
+  plus.setTextColor(accent());plus.setGravity(Gravity.CENTER);
   plus.setBackground(cardBg(0xCCFFFFFF,18));
   plus.setLayoutParams(new LinearLayout.LayoutParams(dp(56),dp(56)));
-  TextView lb=new TextView(this);lb.setText("添加");lb.setTextSize(11);lb.setTextColor(INK);
+  TextView lb=new TextView(this);lb.setText("添加");lb.setTextSize(11);lb.setTextColor(ink());
   lb.setGravity(Gravity.CENTER);lb.setPadding(0,dp(4),0,0);
   cell.addView(plus);cell.addView(lb);
   cell.setOnClickListener(v->{addMode=true;addTargetFolder=-1;openDrawer();
    Toast.makeText(this,"点一个应用添加到桌面",Toast.LENGTH_SHORT).show();});
   return cell;
  }
- TextView cardText(String s){TextView t=new TextView(this);t.setText(s);t.setTextSize(15);t.setTextColor(INK);t.setLineSpacing(dp(4),1);return t;}
+ TextView cardText(String s){TextView t=new TextView(this);t.setText(s);t.setTextSize(15);t.setTextColor(ink());t.setLineSpacing(dp(4),1);return t;}
  LinearLayout card(TextView inner){
   LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);
   c.setBackground(cardBg(0xCCFFFFFF,22));c.setPadding(dp(16),dp(14),dp(16),dp(14));
@@ -648,10 +877,10 @@ public class MainActivity extends Activity{
   LinearLayout cell=new LinearLayout(this);cell.setOrientation(LinearLayout.VERTICAL);cell.setGravity(Gravity.CENTER);
   ImageView iv=new ImageView(this);iv.setImageDrawable(a.icon);
   iv.setLayoutParams(new LinearLayout.LayoutParams(dp(iconDp),dp(iconDp)));
-  TextView lb=new TextView(this);lb.setText(a.label);lb.setTextSize(11);lb.setTextColor(INK);
+  TextView lb=new TextView(this);lb.setText(a.label);lb.setTextSize(11);lb.setTextColor(ink());
   lb.setGravity(Gravity.CENTER);lb.setMaxLines(1);lb.setEllipsize(TextUtils.TruncateAt.END);
   lb.setPadding(dp(2),dp(4),dp(2),0);
-  cell.addView(iv);cell.addView(lb);
+  cell.addView(iv);if(prefs().getBoolean("showLabels",true))cell.addView(lb);
   cell.setOnClickListener(v->launch(a));
   cell.setOnLongClickListener(v->{appInfo(a);return true;});
   return cell;
@@ -740,6 +969,16 @@ public class MainActivity extends Activity{
     Toast.makeText(this,"未授权绑定小组件",Toast.LENGTH_SHORT).show();return;}
    AppWidgetProviderInfo info=widgetMgr.getAppWidgetInfo(pendingWidgetId);
    if(info!=null)maybeConfigure(pendingWidgetId,info);
+  }else if(req==2004){ // wallpaper image
+   if(res==RESULT_OK&&data!=null&&data.getData()!=null){
+    Uri uri=data.getData();
+    try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+    catch(Exception ignored){}
+    prefs().edit().putString("bgImage",uri.toString()).apply();
+    bgView.reloadImage();bgView.invalidate();
+    if(prefs().getBoolean("syncWallpaper",false))syncSystemWallpaper();
+    Toast.makeText(this,"背景图片已设置",Toast.LENGTH_SHORT).show();
+   }
   }else if(req==2003){ // configure result
    if(res==RESULT_OK)addWidget(pendingWidgetId);
    else if(pendingWidgetId>0)widgetHost.deleteAppWidgetId(pendingWidgetId);
@@ -783,7 +1022,7 @@ public class MainActivity extends Activity{
     grip.setTextSize(11);grip.setTextColor(0xFFC25E84);
     bar.addView(grip,new LinearLayout.LayoutParams(0,-2,1));
     TextView x=new TextView(this);x.setText("✕");x.setTextSize(13);x.setTextColor(0xFFFFFFFF);
-    x.setGravity(Gravity.CENTER);x.setBackground(cardBg(ACCENT,12));
+    x.setGravity(Gravity.CENTER);x.setBackground(cardBg(accent(),12));
     x.setLayoutParams(new LinearLayout.LayoutParams(dp(26),dp(26)));
     x.setOnClickListener(v->{curWidgets().remove(w);widgetHost.deleteAppWidgetId(w.id);
      savePages();renderWidgets();Toast.makeText(this,"小组件已删除",Toast.LENGTH_SHORT).show();});
@@ -793,7 +1032,7 @@ public class MainActivity extends Activity{
     frame.addView(bar,bp);
     bar.setOnLongClickListener(v->{startDrag(v,"widget:"+currentPage+":"+w.id);return true;});
     // resize handle bottom-right
-    TextView rz=new TextView(this);rz.setText("⤡");rz.setTextSize(16);rz.setTextColor(ACCENT);
+    TextView rz=new TextView(this);rz.setText("⤡");rz.setTextSize(16);rz.setTextColor(accent());
     rz.setGravity(Gravity.CENTER);rz.setBackground(cardBg(0xE6FFFFFF,12));
     FrameLayout.LayoutParams rp=new FrameLayout.LayoutParams(dp(34),dp(34));
     rp.gravity=Gravity.BOTTOM|Gravity.END;rp.setMargins(0,0,dp(4),dp(4));
@@ -857,7 +1096,7 @@ public class MainActivity extends Activity{
   head.setGravity(Gravity.CENTER_VERTICAL);
   searchEt=new EditText(this);searchEt.setHint("搜索应用");searchEt.setSingleLine(true);
   searchEt.setBackground(cardBg(0xFFFFFFFF,24));searchEt.setPadding(dp(18),dp(12),dp(18),dp(12));
-  searchEt.setTextColor(INK);searchEt.setHintTextColor(SUB);
+  searchEt.setTextColor(ink());searchEt.setHintTextColor(sub());
   searchEt.addTextChangedListener(new TextWatcher(){
    public void beforeTextChanged(CharSequence s,int a,int b,int c){}
    public void onTextChanged(CharSequence s,int a,int b,int c){filterApps(s.toString());}
@@ -865,7 +1104,7 @@ public class MainActivity extends Activity{
   });
   head.addView(searchEt,new LinearLayout.LayoutParams(0,-2,1));
   TextView setBtn=new TextView(this);setBtn.setText("⚙");setBtn.setTextSize(20);
-  setBtn.setTextColor(ACCENT);setBtn.setGravity(Gravity.CENTER);
+  setBtn.setTextColor(accent());setBtn.setGravity(Gravity.CENTER);
   setBtn.setBackground(cardBg(0xFFFFFFFF,20));
   LinearLayout.LayoutParams sbP=new LinearLayout.LayoutParams(dp(48),dp(48));sbP.setMargins(dp(10),0,0,0);
   setBtn.setLayoutParams(sbP);
@@ -897,7 +1136,7 @@ public class MainActivity extends Activity{
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setPadding(dp(20),dp(8),dp(20),dp(8));
   TextView colLb=new TextView(this);colLb.setText("列数  "+drawerCols());
-  colLb.setTextColor(INK);colLb.setTextSize(14);box.addView(colLb);
+  colLb.setTextColor(ink());colLb.setTextSize(14);box.addView(colLb);
   SeekBar colSb=new SeekBar(this);colSb.setMax(3);colSb.setProgress(drawerCols()-3);
   colSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
    public void onProgressChanged(SeekBar b,int v,boolean u){
@@ -909,7 +1148,7 @@ public class MainActivity extends Activity{
   });
   box.addView(colSb);
   TextView iconLb=new TextView(this);iconLb.setText("图标大小  "+drawerIconDp());
-  iconLb.setTextColor(INK);iconLb.setTextSize(14);box.addView(iconLb);
+  iconLb.setTextColor(ink());iconLb.setTextSize(14);box.addView(iconLb);
   SeekBar iconSb=new SeekBar(this);iconSb.setMax(32);iconSb.setProgress(drawerIconDp()-40);
   iconSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
    public void onProgressChanged(SeekBar b,int v,boolean u){
@@ -920,7 +1159,7 @@ public class MainActivity extends Activity{
    public void onStopTrackingTouch(SeekBar b){}
   });
   box.addView(iconSb);
-  TextView sortLb=new TextView(this);sortLb.setText("排序");sortLb.setTextColor(INK);
+  TextView sortLb=new TextView(this);sortLb.setText("排序");sortLb.setTextColor(ink());
   sortLb.setTextSize(14);sortLb.setPadding(0,dp(10),0,dp(6));box.addView(sortLb);
   LinearLayout sortRow=new LinearLayout(this);sortRow.setOrientation(LinearLayout.HORIZONTAL);
   String[] sorts={"名称","最近安装","常用"};
@@ -929,7 +1168,7 @@ public class MainActivity extends Activity{
    TextView t=new TextView(this);t.setText(sorts[i]);t.setTextSize(13);t.setGravity(Gravity.CENTER);
    boolean sel=prefs().getInt("drawerSort",0)==i;
    t.setTextColor(sel?0xFFFFFFFF:0xFFC25E84);
-   t.setBackground(cardBg(sel?ACCENT:0xFFFFE3EE,16));
+   t.setBackground(cardBg(sel?accent():0xFFFFE3EE,16));
    t.setPadding(dp(8),dp(8),dp(8),dp(8));
    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);
    t.setLayoutParams(lp);
@@ -941,7 +1180,7 @@ public class MainActivity extends Activity{
   box.addView(sortRow);
   LinearLayout hideRow=new LinearLayout(this);hideRow.setOrientation(LinearLayout.HORIZONTAL);
   hideRow.setGravity(Gravity.CENTER_VERTICAL);hideRow.setPadding(0,dp(14),0,0);
-  TextView hideLb=new TextView(this);hideLb.setText("显示隐藏的应用");hideLb.setTextColor(INK);
+  TextView hideLb=new TextView(this);hideLb.setText("显示隐藏的应用");hideLb.setTextColor(ink());
   hideLb.setTextSize(14);
   hideRow.addView(hideLb,new LinearLayout.LayoutParams(0,-2,1));
   Switch sw=new Switch(this);sw.setChecked(showHidden());
@@ -951,7 +1190,7 @@ public class MainActivity extends Activity{
   hideRow.addView(sw);
   box.addView(hideRow);
   TextView tip=new TextView(this);tip.setText("长按应用可隐藏/取消隐藏、加到桌面");
-  tip.setTextSize(12);tip.setTextColor(SUB);tip.setPadding(0,dp(10),0,0);box.addView(tip);
+  tip.setTextSize(12);tip.setTextColor(sub());tip.setPadding(0,dp(10),0,0);box.addView(tip);
   new AlertDialog.Builder(this).setTitle("抽屉设置").setView(box)
    .setPositiveButton("完成",null).show();
  }
@@ -1038,7 +1277,9 @@ public class MainActivity extends Activity{
  // ---- clock / calendar ----
  void tick(){
   Calendar c=Calendar.getInstance();Date now=c.getTime();
-  clockTv.setText(String.format(Locale.CHINA,"%02d:%02d",c.get(Calendar.HOUR_OF_DAY),c.get(Calendar.MINUTE)));
+  int hh=c.get(Calendar.HOUR_OF_DAY);
+  if(!prefs().getBoolean("clock24",true)){hh=hh%12;if(hh==0)hh=12;}
+  clockTv.setText(String.format(Locale.CHINA,"%02d:%02d",hh,c.get(Calendar.MINUTE)));
   String fest=Cal.festival(now);
   dateTv.setText((c.get(Calendar.MONTH)+1)+"月"+c.get(Calendar.DATE)+"日 "+Cal.WEEK[c.get(Calendar.DAY_OF_WEEK)-1]
    +"\n农历"+Cal.lunarFull(now)+(fest!=null?" · "+fest:""));
@@ -1051,7 +1292,8 @@ public class MainActivity extends Activity{
   }
   calTv.setText("📅 "+(days==0?"今天 "+next:next+" 还有 "+days+" 天"));
   handler.removeCallbacksAndMessages(null);
-  handler.postDelayed(this::tick,10000);
+  long remain=60000-(System.currentTimeMillis()%60000)+200;
+  handler.postDelayed(this::tick,remain);
  }
  void openCalendar(){
   AppItem a=resolve(new Entry("日历","com.xlm.calendar",null));
@@ -1070,6 +1312,12 @@ public class MainActivity extends Activity{
  // ---- weather ----
  SharedPreferences prefs(){return getSharedPreferences("launcher",MODE_PRIVATE);}
  void fetchWeather(){
+  // cached weather first, no polling
+  String cached=prefs().getString("weatherCache","");
+  if(!cached.isEmpty()&&weatherTv!=null){
+   String[] cp=cached.split("\|",3);
+   if(cp.length==3){weatherIconTv.setText(cp[0]);weatherTv.setText(cp[1]);weatherSubTv.setText(cp[2]);}
+  }
   lastWeather=System.currentTimeMillis();
   final String city=prefs().getString("city","罗甸县");
   final double lat=Double.parseDouble(prefs().getString("lat","25.43"));
@@ -1084,9 +1332,10 @@ public class MainActivity extends Activity{
     String wn=weatherName(code);int sp2=wn.indexOf(' ');
     String icon=sp2>0?wn.substring(0,sp2):"⛅";
     String cond=sp2>0?wn.substring(sp2+1):wn;
+    String tempStr=Math.round(temp)+"°C";String subStr=city+" · "+cond;
+    prefs().edit().putString("weatherCache",icon+"|"+tempStr+"|"+subStr).apply();
     handler.post(()->{weatherIconTv.setText(icon);
-     weatherTv.setText(Math.round(temp)+"°C");
-     weatherSubTv.setText(city+" · "+cond);});
+     weatherTv.setText(tempStr);weatherSubTv.setText(subStr);});
    }catch(Exception e){
     handler.post(()->weatherSubTv.setText(city+" · 获取失败，点我重试"));
    }
@@ -1137,20 +1386,56 @@ public class MainActivity extends Activity{
  class BgView extends View{
   Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);Random rnd=new Random(7);
   float[] hx=new float[26],hy=new float[26],hs=new float[26];
-  int[] hc={0x33F28BB4,0x2EE8A2BF,0x26C9A8E0,0x2EF6C6D9};
+  Bitmap bgBitmap=null;String loadedUri=null;
   BgView(Context c){super(c);for(int i=0;i<26;i++){hx[i]=rnd.nextFloat();hy[i]=rnd.nextFloat();hs[i]=5+rnd.nextFloat()*9;}}
+  void reloadImage(){loadedUri=null;if(bgBitmap!=null){bgBitmap.recycle();bgBitmap=null;}}
+  void ensureImage(){
+   String uri=prefs().getString("bgImage",null);
+   if(uri==null||uri.equals(loadedUri))return;
+   loadedUri=uri;
+   try{
+    BitmapFactory.Options o=new BitmapFactory.Options();o.inSampleSize=2;
+    try(InputStream in=getContentResolver().openInputStream(Uri.parse(uri))){
+     bgBitmap=BitmapFactory.decodeStream(in,null,o);
+    }
+   }catch(Exception e){bgBitmap=null;}
+  }
   @Override protected void onDraw(Canvas cv){
    int w=getWidth(),h=getHeight();
-   int base=baseColor();
    int a=alphaPct("alphaBg",100)*255/100;
-   p.setShader(new LinearGradient(0,0,w,h,new int[]{base,0xFFFFE9F0,0xFFF1E6F7},null,Shader.TileMode.CLAMP));
+   ensureImage();
+   if(bgBitmap!=null){
+    float scale=Math.max((float)w/bgBitmap.getWidth(),(float)h/bgBitmap.getHeight());
+    float dw=bgBitmap.getWidth()*scale,dh=bgBitmap.getHeight()*scale;
+    p.setAlpha(a);
+    cv.drawBitmap(bgBitmap,null,new RectF((w-dw)/2,(h-dh)/2,(w+dw)/2,(h+dh)/2),p);
+    p.setAlpha(255);
+    return;
+   }
+   p.setShader(new LinearGradient(0,0,w,h,
+    new int[]{baseColor(),themeColor(2),themeColor(3)},null,Shader.TileMode.CLAMP));
    p.setStyle(Paint.Style.FILL);p.setAlpha(a);cv.drawRect(0,0,w,h,p);p.setShader(null);p.setAlpha(255);
-   // soft blobs
-   p.setColor(0x59F9C6D8);cv.drawCircle(w*0.82f,h*0.10f,w*0.52f,p);
-   p.setColor(0x4DDCCBF2);cv.drawCircle(w*0.95f,h*0.72f,w*0.55f,p);
-   p.setColor(0x40FBE3C8);cv.drawCircle(w*0.05f,h*0.45f,w*0.38f,p);
-   // hearts
-   for(int i=0;i<26;i++){p.setColor(hc[i%hc.length]);heart(cv,hx[i]*w,hy[i]*h,hs[i]);}
+   if(powerSaver())return; // 省电：不画装饰
+   int acc=accent();
+   p.setColor(withAlpha(acc,18));cv.drawCircle(w*0.82f,h*0.10f,w*0.52f,p);
+   p.setColor(withAlpha(acc,14));cv.drawCircle(w*0.95f,h*0.72f,w*0.55f,p);
+   p.setColor(withAlpha(acc,10));cv.drawCircle(w*0.05f,h*0.45f,w*0.38f,p);
+   int theme=themeIdx();
+   if(theme==4)return; // 极简白无装饰
+   for(int i=0;i<26;i++){
+    p.setColor(withAlpha(acc,theme==2?70:36));
+    if(theme==0||theme==6)heart(cv,hx[i]*w,hy[i]*h,hs[i]);
+    else if(theme==3){ // 星轨：星点+轨道
+     cv.drawCircle(hx[i]*w,hy[i]*h,hs[i]*0.28f,p);
+    }else cv.drawCircle(hx[i]*w,hy[i]*h,hs[i]*0.45f,p);
+   }
+   if(theme==3){
+    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);
+    p.setColor(withAlpha(acc,60));
+    cv.drawCircle(w*0.5f,h*0.30f,w*0.34f,p);
+    cv.drawCircle(w*0.5f,h*0.30f,w*0.44f,p);
+    p.setStyle(Paint.Style.FILL);
+   }
   }
   void heart(Canvas cv,float cx,float cy,float s){
    Path path=new Path();
