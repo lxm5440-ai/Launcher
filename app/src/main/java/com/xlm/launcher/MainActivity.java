@@ -55,6 +55,7 @@ public class MainActivity extends Activity{
   root.addView(homeView,new FrameLayout.LayoutParams(-1,-1));
   drawerView=buildDrawer(); drawerView.setVisibility(View.GONE);
   root.addView(drawerView,new FrameLayout.LayoutParams(-1,-1));
+  root.setOnDragListener((v,ev)->handleDragEdge(ev));
   setContentView(root);
   tick(); fetchWeather();
  }
@@ -88,7 +89,7 @@ public class MainActivity extends Activity{
   return super.dispatchTouchEvent(e);
  }
 
- @Override public boolean dispatchDragEvent(DragEvent ev){
+ boolean handleDragEdge(DragEvent ev){
   if(ev.getAction()==DragEvent.ACTION_DRAG_LOCATION){
    int w=getWindow().getDecorView().getWidth();float x=ev.getX();
    int dir=x<dp(30)?-1:(x>w-dp(30)?1:0);
@@ -96,9 +97,15 @@ public class MainActivity extends Activity{
     dragSwitchPending=true;final int d=dir;
     handler.postDelayed(()->{dragSwitchPending=false;switchPage(d);},700);
    }
+   return true;
   }
-  if(ev.getAction()==DragEvent.ACTION_DRAG_ENDED)dragSwitchPending=false;
-  return super.dispatchDragEvent(ev);
+  if(ev.getAction()==DragEvent.ACTION_DRAG_ENDED){dragSwitchPending=false;return true;}
+  return ev.getAction()==DragEvent.ACTION_DRAG_STARTED;
+ }
+ Folder defaultFolder(String name,String[] pkgs){
+  Folder f=new Folder(name);
+  for(String pk:pkgs)if(byPkg(pk)!=null)f.pkgs.add(pk);
+  return f;
  }
  void expandNotifications(){
   try{
@@ -554,7 +561,7 @@ public class MainActivity extends Activity{
       Folder f=new Folder(fo2.optString("name","文件夹"));
       org.json.JSONArray pk=fo2.optJSONArray("pkgs");
       if(pk!=null)for(int k=0;k<pk.length();k++)f.pkgs.add(pk.getString(k));
-      pg.curFolders().add(f);
+      pg.folders.add(f);
      }
      org.json.JSONArray wi=o.optJSONArray("widgets");
      if(wi!=null)for(int j=0;j<wi.length();j++){
@@ -586,13 +593,13 @@ public class MainActivity extends Activity{
      Folder f=new Folder(o.optString("name","文件夹"));
      org.json.JSONArray pk=o.optJSONArray("pkgs");
      if(pk!=null)for(int j=0;j<pk.length();j++)f.pkgs.add(pk.getString(j));
-     pg.curFolders().add(f);
+     pg.folders.add(f);
     }
    }catch(Exception ignored){}
   }
-  if(pg.curFolders().isEmpty()){
-   pg.curFolders().add(defaultFolder("社交",new String[]{"微信","QQ","抖音","哔哩哔哩"}));
-   pg.curFolders().add(defaultFolder("工具",new String[]{"Aperio","Clash","计算器","设置","文件","天气"}));
+  if(pg.folders.isEmpty()){
+   pg.folders.add(defaultFolder("社交",new String[]{"com.tencent.mm","com.tencent.mobileqq","com.ss.android.ugc.aweme","tv.danmaku.bili"}));
+   pg.folders.add(defaultFolder("工具",new String[]{"app.operit","com.github.metacubex.clash.meta","com.xlm.calculator","com.android.settings","com.sec.android.app.myfiles","org.breezyweather"}));
   }
   pages.add(pg);currentPage=0;savePages();
  }
