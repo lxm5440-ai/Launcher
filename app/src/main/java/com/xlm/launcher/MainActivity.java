@@ -18,7 +18,8 @@ public class MainActivity extends Activity{
  static final int INK=0xFF4A3540, SUB=0xFFA07E8C, ACCENT=0xFFF28BB4;
  PackageManager pm; Handler handler=new Handler(Looper.getMainLooper());
  TextView clockTv,dateTv,weatherTv,weatherIconTv,weatherSubTv,calTv;
- LinearLayout homeView,drawerView; ListView drawerList; EditText searchEt;
+ LinearLayout homeView,drawerView,gridBox,editBar; ListView drawerList; EditText searchEt;
+ boolean editMode=false,addMode=false; List<String> homePkgs=new ArrayList<>();
  List<AppItem> allApps=new ArrayList<>(), shownApps=new ArrayList<>();
  long lastWeather=0; float downY; long downT;
 
@@ -42,12 +43,12 @@ public class MainActivity extends Activity{
  }
  @Override protected void onResume(){super.onResume();tick();if(System.currentTimeMillis()-lastWeather>30*60*1000)fetchWeather();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);closeDrawer();}
- @Override public void onBackPressed(){if(drawerView.getVisibility()==View.VISIBLE)closeDrawer();}
+ @Override public void onBackPressed(){if(drawerView.getVisibility()==View.VISIBLE)closeDrawer();else if(editMode)setEditMode(false);}
  @Override public boolean dispatchTouchEvent(MotionEvent e){
   if(e.getAction()==MotionEvent.ACTION_DOWN){downY=e.getY();downT=System.currentTimeMillis();}
   if(e.getAction()==MotionEvent.ACTION_UP&&System.currentTimeMillis()-downT<600){
    float dy=e.getY()-downY;
-   if(dy<-dp(90)&&drawerView.getVisibility()!=View.VISIBLE)openDrawer();
+   if(dy<-dp(90)&&!editMode&&drawerView.getVisibility()!=View.VISIBLE)openDrawer();
    else if(dy>dp(90)&&drawerView.getVisibility()==View.VISIBLE)closeDrawer();
   }
   return super.dispatchTouchEvent(e);
@@ -109,18 +110,26 @@ public class MainActivity extends Activity{
   LinearLayout.LayoutParams calP=new LinearLayout.LayoutParams(-2,-2);
   calP.gravity=Gravity.CENTER_HORIZONTAL;calP.setMargins(0,dp(12),0,0);
   col.addView(calTv,calP);
-  // common apps grid, 4 columns, first 12
-  List<AppItem> apps=commonApps();
-  List<AppItem> grid=apps.subList(0,Math.min(12,apps.size()));
-  for(int i=0;i<grid.size();i+=4){
-   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-   row.setPadding(0,dp(16),0,0);
-   for(int j=i;j<Math.min(i+4,grid.size());j++)
-    row.addView(appCell(grid.get(j),56),new LinearLayout.LayoutParams(0,-2,1));
-   for(int j=grid.size();j<i+4;j++)
-    row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-   col.addView(row);
-  }
+  // edit bar (hidden until long-press)
+  editBar=new LinearLayout(this);editBar.setOrientation(LinearLayout.HORIZONTAL);
+  editBar.setGravity(Gravity.CENTER_VERTICAL);
+  editBar.setBackground(cardBg(0xE6FFE3EE,20));editBar.setPadding(dp(14),dp(8),dp(8),dp(8));
+  TextView editHint=new TextView(this);editHint.setText("拖动排序 · 点✕移除 · 点＋添加");
+  editHint.setTextSize(12);editHint.setTextColor(0xFFC25E84);
+  editBar.addView(editHint,new LinearLayout.LayoutParams(0,-2,1));
+  TextView done=new TextView(this);done.setText("完成");done.setTextSize(14);
+  done.setTextColor(0xFFFFFFFF);done.setGravity(Gravity.CENTER);
+  done.setBackground(cardBg(ACCENT,16));done.setPadding(dp(16),dp(6),dp(16),dp(6));
+  done.setOnClickListener(v->setEditMode(false));
+  editBar.addView(done);
+  editBar.setVisibility(View.GONE);
+  LinearLayout.LayoutParams ebP=new LinearLayout.LayoutParams(-1,-2);ebP.setMargins(0,dp(12),0,0);
+  col.addView(editBar,ebP);
+  // home apps grid: saved layout, long-press to drag / edit
+  loadHomePkgs();
+  gridBox=new LinearLayout(this);gridBox.setOrientation(LinearLayout.VERTICAL);
+  col.addView(gridBox);
+  renderGrid();
   // folder cards
   LinearLayout folders=new LinearLayout(this);folders.setOrientation(LinearLayout.HORIZONTAL);
   LinearLayout.LayoutParams f1=new LinearLayout.LayoutParams(0,-2,1);f1.setMargins(0,dp(18),dp(7),0);
@@ -168,9 +177,11 @@ public class MainActivity extends Activity{
    LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
    if(i>0)row.setPadding(0,dp(8),0,0);
    for(int j=i;j<Math.min(i+4,items.size());j++){
-    ImageView iv=new ImageView(this);iv.setImageDrawable(items.get(j).icon);
-    LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(30),dp(30));
+    final AppItem a=items.get(j);
+    ImageView iv=new ImageView(this);iv.setImageDrawable(a.icon);
+    LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(34),dp(34));
     ip.setMargins(dp(3),0,dp(3),0);row.addView(iv,ip);
+    iv.setOnClickListener(v->launch(a)); // mini icon launches directly, no dialog
    }
    box.addView(row);
   }
@@ -181,14 +192,122 @@ public class MainActivity extends Activity{
   TextView lb=new TextView(this);lb.setText(name);lb.setTextSize(12);lb.setTextColor(INK);
   lb.setGravity(Gravity.CENTER);lb.setPadding(0,dp(6),0,0);
   wrap.addView(lb);
-  wrap.setOnClickListener(v->{
-   if(items.isEmpty())return;
-   String[] names=new String[items.size()];
-   for(int i=0;i<items.size();i++)names[i]=items.get(i).label;
-   new AlertDialog.Builder(this).setTitle(name)
-    .setItems(names,(d,w)->launch(items.get(w))).show();
+  // tap folder area: expand in place (icons + labels), tap again to collapse
+  LinearLayout expanded=new LinearLayout(this);expanded.setOrientation(LinearLayout.VERTICAL);
+  expanded.setVisibility(View.GONE);
+  for(int i=0;i<items.size();i+=4){
+   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+   row.setPadding(0,dp(10),0,0);
+   for(int j=i;j<Math.min(i+4,items.size());j++)
+    row.addView(appCell(items.get(j),44),new LinearLayout.LayoutParams(0,-2,1));
+   for(int j=items.size();j<i+4;j++)
+    row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+   expanded.addView(row);
+  }
+  wrap.addView(expanded);
+  View.OnClickListener toggle=v->expanded.setVisibility(
+   expanded.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);
+  box.setOnClickListener(toggle);lb.setOnClickListener(toggle);
+  return wrap;
+ }
+ // ---- editable home layout ----
+ void loadHomePkgs(){
+  homePkgs.clear();
+  if(prefs().contains("homeApps")){
+   String saved=prefs().getString("homeApps","");
+   if(!saved.isEmpty())for(String pk:saved.split(","))if(!pk.isEmpty())homePkgs.add(pk);
+  }else{
+   List<AppItem> apps=commonApps();
+   for(int i=0;i<Math.min(12,apps.size());i++)homePkgs.add(apps.get(i).pkg);
+   saveHomePkgs();
+  }
+ }
+ void saveHomePkgs(){
+  StringBuilder sb=new StringBuilder();
+  for(String pk:homePkgs){if(sb.length()>0)sb.append(',');sb.append(pk);}
+  prefs().edit().putString("homeApps",sb.toString()).apply();
+ }
+ AppItem byPkg(String pkg){
+  try{
+   Intent li=pm.getLaunchIntentForPackage(pkg);if(li==null)return null;
+   ApplicationInfo ai=pm.getApplicationInfo(pkg,0);
+   AppItem a=new AppItem();a.pkg=pkg;a.intent=li;
+   a.label=String.valueOf(pm.getApplicationLabel(ai));a.icon=pm.getApplicationIcon(ai);
+   return a;
+  }catch(Exception e){return null;}
+ }
+ void setEditMode(boolean on){
+  editMode=on;editBar.setVisibility(on?View.VISIBLE:View.GONE);renderGrid();
+ }
+ void renderGrid(){
+  if(gridBox==null)return;
+  gridBox.removeAllViews();
+  List<AppItem> grid=new ArrayList<>();
+  for(String pk:homePkgs){AppItem a=byPkg(pk);if(a!=null)grid.add(a);}
+  int total=grid.size()+(editMode?1:0);
+  for(int i=0;i<total;i+=4){
+   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+   row.setPadding(0,dp(16),0,0);
+   for(int j=i;j<Math.min(i+4,total);j++){
+    if(j<grid.size())row.addView(homeCell(grid.get(j),j),new LinearLayout.LayoutParams(0,-2,1));
+    else row.addView(addCell(),new LinearLayout.LayoutParams(0,-2,1));
+   }
+   for(int j=total;j<i+4;j++)row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+   gridBox.addView(row);
+  }
+ }
+ View homeCell(AppItem a,int index){
+  FrameLayout wrap=new FrameLayout(this);
+  View cell=appCell(a,56);
+  wrap.addView(cell,new FrameLayout.LayoutParams(-1,-2));
+  if(editMode){
+   TextView x=new TextView(this);x.setText("✕");x.setTextSize(12);x.setTextColor(0xFFFFFFFF);
+   x.setGravity(Gravity.CENTER);x.setBackground(cardBg(0xFFF28BB4,12));
+   FrameLayout.LayoutParams xp=new FrameLayout.LayoutParams(dp(24),dp(24));
+   xp.gravity=Gravity.TOP|Gravity.END;xp.setMargins(0,0,dp(6),0);
+   wrap.addView(x,xp);
+   x.setOnClickListener(v->{homePkgs.remove(a.pkg);saveHomePkgs();renderGrid();
+    Toast.makeText(this,"已移除 "+a.label,Toast.LENGTH_SHORT).show();});
+  }
+  cell.setOnLongClickListener(v->{
+   if(!editMode)setEditMode(true);
+   ClipData cd=ClipData.newPlainText("pkg",a.pkg);
+   v.startDragAndDrop(cd,new View.DragShadowBuilder(v),a.pkg,0);
+   return true;
+  });
+  wrap.setOnDragListener((v,ev)->{
+   switch(ev.getAction()){
+    case DragEvent.ACTION_DRAG_ENTERED:v.setScaleX(1.08f);v.setScaleY(1.08f);return true;
+    case DragEvent.ACTION_DRAG_EXITED:v.setScaleX(1f);v.setScaleY(1f);return true;
+    case DragEvent.ACTION_DROP:{
+     v.setScaleX(1f);v.setScaleY(1f);
+     String dragged=String.valueOf(ev.getClipData().getItemAt(0).getText());
+     int from=homePkgs.indexOf(dragged);
+     if(from>=0&&from!=index){
+      homePkgs.remove(from);
+      homePkgs.add(Math.min(index,homePkgs.size()),dragged);
+      saveHomePkgs();renderGrid();
+     }
+     return true;}
+    case DragEvent.ACTION_DRAG_ENDED:v.setScaleX(1f);v.setScaleY(1f);return true;
+    default:return true;
+   }
   });
   return wrap;
+ }
+ View addCell(){
+  LinearLayout cell=new LinearLayout(this);cell.setOrientation(LinearLayout.VERTICAL);
+  cell.setGravity(Gravity.CENTER);
+  TextView plus=new TextView(this);plus.setText("＋");plus.setTextSize(28);
+  plus.setTextColor(ACCENT);plus.setGravity(Gravity.CENTER);
+  plus.setBackground(cardBg(0xCCFFFFFF,18));
+  plus.setLayoutParams(new LinearLayout.LayoutParams(dp(56),dp(56)));
+  TextView lb=new TextView(this);lb.setText("添加");lb.setTextSize(11);lb.setTextColor(INK);
+  lb.setGravity(Gravity.CENTER);lb.setPadding(0,dp(4),0,0);
+  cell.addView(plus);cell.addView(lb);
+  cell.setOnClickListener(v->{addMode=true;openDrawer();
+   Toast.makeText(this,"点一个应用添加到桌面",Toast.LENGTH_SHORT).show();});
+  return cell;
  }
  TextView cardText(String s){TextView t=new TextView(this);t.setText(s);t.setTextSize(15);t.setTextColor(INK);t.setLineSpacing(dp(4),1);return t;}
  LinearLayout card(TextView inner){
@@ -292,7 +411,14 @@ public class MainActivity extends Activity{
     row.addView(iv);row.addView(lb);return row;
    }
   });
-  drawerList.setOnItemClickListener((p,v,i,id)->{closeDrawer();launch(shownApps.get(i));});
+  drawerList.setOnItemClickListener((p,v,i,id)->{
+   AppItem a=shownApps.get(i);closeDrawer();
+   if(addMode){addMode=false;
+    if(homePkgs.contains(a.pkg))Toast.makeText(this,a.label+" 已在桌面",Toast.LENGTH_SHORT).show();
+    else{homePkgs.add(a.pkg);saveHomePkgs();renderGrid();
+     Toast.makeText(this,"已添加 "+a.label,Toast.LENGTH_SHORT).show();}
+   }else launch(a);
+  });
   drawerList.setOnItemLongClickListener((p,v,i,id)->{appInfo(shownApps.get(i));return true;});
   col.addView(drawerList,new LinearLayout.LayoutParams(-1,0,1));
   return col;
@@ -322,7 +448,7 @@ public class MainActivity extends Activity{
   searchEt.setText("");filterApps("");
   drawerView.setVisibility(View.VISIBLE);
  }
- void closeDrawer(){drawerView.setVisibility(View.GONE);}
+ void closeDrawer(){drawerView.setVisibility(View.GONE);addMode=false;}
 
  // ---- clock / calendar ----
  void tick(){
@@ -368,8 +494,8 @@ public class MainActivity extends Activity{
     String url="https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lon
      +"&current=temperature_2m,weather_code&timezone=Asia%2FShanghai";
     String s=httpGet(url);
-    double temp=numAfter(s,"\"temperature_2m\":");
-    int code=(int)numAfter(s,"\"weather_code\":");
+    String cur=s.substring(Math.max(0,s.indexOf("\"current\":{")));double temp=numAfter(cur,"\"temperature_2m\":");
+    int code=(int)numAfter(cur,"\"weather_code\":");
     String wn=weatherName(code);int sp2=wn.indexOf(' ');
     String icon=sp2>0?wn.substring(0,sp2):"⛅";
     String cond=sp2>0?wn.substring(sp2+1):wn;
