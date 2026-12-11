@@ -15,9 +15,9 @@ import java.net.*;
 import java.util.*;
 
 public class MainActivity extends Activity{
- static final int INK=0xFF33415C, SUB=0xFF6B7690, ACCENT=0xFFE07856;
+ static final int INK=0xFF4A3540, SUB=0xFFA07E8C, ACCENT=0xFFF28BB4;
  PackageManager pm; Handler handler=new Handler(Looper.getMainLooper());
- TextView clockTv,dateTv,weatherTv,calTv;
+ TextView clockTv,dateTv,weatherTv,weatherIconTv,weatherSubTv,calTv;
  LinearLayout homeView,drawerView; ListView drawerList; EditText searchEt;
  List<AppItem> allApps=new ArrayList<>(), shownApps=new ArrayList<>();
  long lastWeather=0; float downY; long downT;
@@ -55,65 +55,145 @@ public class MainActivity extends Activity{
 
  LinearLayout buildHome(){
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
-  col.setPadding(dp(20),dp(52),dp(20),dp(16));
-  clockTv=new TextView(this);clockTv.setTextSize(64);clockTv.setTextColor(INK);
-  clockTv.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));clockTv.setGravity(Gravity.CENTER);
-  clockTv.setOnClickListener(v->openEntry(new Entry("时钟","com.sec.android.app.clockpackage",AlarmClock.ACTION_SHOW_ALARMS)));
-  col.addView(clockTv);
-  dateTv=new TextView(this);dateTv.setTextSize(15);dateTv.setTextColor(SUB);dateTv.setGravity(Gravity.CENTER);
-  col.addView(dateTv);
-  // weather + calendar cards
-  LinearLayout cards=new LinearLayout(this);cards.setOrientation(LinearLayout.HORIZONTAL);
-  LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);cp.setMargins(0,dp(18),dp(6),0);
-  LinearLayout.LayoutParams cp2=new LinearLayout.LayoutParams(0,-2,1);cp2.setMargins(dp(6),dp(18),0,0);
-  weatherTv=cardText("天气加载中…");
-  LinearLayout wcard=card(weatherTv);wcard.setOnClickListener(v->fetchWeather());
-  wcard.setOnLongClickListener(v->{changeCity();return true;});
-  cards.addView(wcard,cp);
-  calTv=cardText("");
-  LinearLayout ccard=card(calTv);ccard.setOnClickListener(v->openCalendar());
-  cards.addView(ccard,cp2);
-  col.addView(cards);
-  // common apps grid
+  col.setPadding(dp(18),dp(50),dp(18),dp(14));
+  // top row: clock card left, weather right
+  LinearLayout top=new LinearLayout(this);top.setOrientation(LinearLayout.HORIZONTAL);
+  top.setGravity(Gravity.CENTER_VERTICAL);
+  LinearLayout clockCard=new LinearLayout(this);clockCard.setOrientation(LinearLayout.VERTICAL);
+  clockCard.setGravity(Gravity.CENTER);
+  clockCard.setBackground(cardBg(0xE6FFF8EE,30));clockCard.setPadding(dp(14),dp(16),dp(14),dp(16));
+  TextView heart=new TextView(this);heart.setText("♥");heart.setTextSize(16);
+  heart.setTextColor(0xFFF2B8C6);heart.setGravity(Gravity.CENTER);
+  clockCard.addView(heart);
+  clockTv=new TextView(this);clockTv.setTextSize(46);clockTv.setTextColor(INK);
+  clockTv.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));clockTv.setGravity(Gravity.CENTER);
+  clockCard.addView(clockTv);
+  dateTv=new TextView(this);dateTv.setTextSize(13);dateTv.setTextColor(SUB);dateTv.setGravity(Gravity.CENTER);
+  clockCard.addView(dateTv);
+  clockCard.setOnClickListener(v->openEntry(new Entry("时钟","com.sec.android.app.clockpackage",AlarmClock.ACTION_SHOW_ALARMS)));
+  top.addView(clockCard,new LinearLayout.LayoutParams(0,-2,1.15f));
+  LinearLayout weatherBox=new LinearLayout(this);weatherBox.setOrientation(LinearLayout.VERTICAL);
+  weatherBox.setGravity(Gravity.CENTER);
+  weatherIconTv=new TextView(this);weatherIconTv.setText("⛅");weatherIconTv.setTextSize(38);
+  weatherIconTv.setGravity(Gravity.CENTER);
+  weatherBox.addView(weatherIconTv);
+  weatherTv=new TextView(this);weatherTv.setText("--°");weatherTv.setTextSize(36);
+  weatherTv.setTextColor(INK);weatherTv.setGravity(Gravity.CENTER);
+  weatherBox.addView(weatherTv);
+  weatherSubTv=new TextView(this);weatherSubTv.setText("天气加载中…");weatherSubTv.setTextSize(13);
+  weatherSubTv.setTextColor(SUB);weatherSubTv.setGravity(Gravity.CENTER);
+  weatherBox.addView(weatherSubTv);
+  weatherBox.setOnClickListener(v->fetchWeather());
+  weatherBox.setOnLongClickListener(v->{changeCity();return true;});
+  LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(0,-2,1);wp.setMargins(dp(10),0,0,0);
+  top.addView(weatherBox,wp);
+  col.addView(top);
+  // search pill
+  LinearLayout search=new LinearLayout(this);search.setOrientation(LinearLayout.HORIZONTAL);
+  search.setGravity(Gravity.CENTER_VERTICAL);
+  search.setBackground(cardBg(0xF2FFFFFF,26));search.setPadding(dp(18),dp(13),dp(18),dp(13));
+  TextView sIcon=new TextView(this);sIcon.setText("🔍");sIcon.setTextSize(16);
+  search.addView(sIcon);
+  TextView sHint=new TextView(this);sHint.setText("  搜索应用");sHint.setTextSize(15);sHint.setTextColor(SUB);
+  search.addView(sHint,new LinearLayout.LayoutParams(0,-2,1));
+  TextView sHeart=new TextView(this);sHeart.setText("♥");sHeart.setTextSize(15);sHeart.setTextColor(ACCENT);
+  search.addView(sHeart);
+  search.setOnClickListener(v->openDrawer());
+  LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.setMargins(0,dp(18),0,0);
+  col.addView(search,sp);
+  // festival pill
+  calTv=new TextView(this);calTv.setTextSize(13);calTv.setTextColor(0xFFC25E84);
+  calTv.setGravity(Gravity.CENTER);calTv.setBackground(cardBg(0x99FFE3EE,18));
+  calTv.setPadding(dp(14),dp(7),dp(14),dp(7));
+  calTv.setOnClickListener(v->openCalendar());
+  LinearLayout.LayoutParams calP=new LinearLayout.LayoutParams(-2,-2);
+  calP.gravity=Gravity.CENTER_HORIZONTAL;calP.setMargins(0,dp(12),0,0);
+  col.addView(calTv,calP);
+  // common apps grid, 4 columns, first 12
   List<AppItem> apps=commonApps();
-  for(int i=0;i<apps.size();i+=4){
+  List<AppItem> grid=apps.subList(0,Math.min(12,apps.size()));
+  for(int i=0;i<grid.size();i+=4){
    LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-   row.setPadding(0,dp(14),0,0);
-   for(int j=i;j<Math.min(i+4,apps.size());j++)
-    row.addView(appCell(apps.get(j),52),new LinearLayout.LayoutParams(0,-2,1));
-   for(int j=apps.size();j<i+4&&j<apps.size()+4;j++)
-    if(j>=apps.size())row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+   row.setPadding(0,dp(16),0,0);
+   for(int j=i;j<Math.min(i+4,grid.size());j++)
+    row.addView(appCell(grid.get(j),56),new LinearLayout.LayoutParams(0,-2,1));
+   for(int j=grid.size();j<i+4;j++)
+    row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
    col.addView(row);
   }
+  // folder cards
+  LinearLayout folders=new LinearLayout(this);folders.setOrientation(LinearLayout.HORIZONTAL);
+  LinearLayout.LayoutParams f1=new LinearLayout.LayoutParams(0,-2,1);f1.setMargins(0,dp(18),dp(7),0);
+  LinearLayout.LayoutParams f2=new LinearLayout.LayoutParams(0,-2,1);f2.setMargins(dp(7),dp(18),0,0);
+  folders.addView(folderCard("社交",new String[]{"微信","QQ","抖音","哔哩哔哩"}),f1);
+  folders.addView(folderCard("工具",new String[]{"Aperio","Clash","计算器","设置","文件","天气"}),f2);
+  col.addView(folders);
   View spacer=new View(this);col.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
-  TextView hint=new TextView(this);hint.setText("上滑打开全部应用");hint.setTextSize(12);
-  hint.setTextColor(SUB);hint.setGravity(Gravity.CENTER);hint.setPadding(0,0,0,dp(8));
-  col.addView(hint);
   // dock
   LinearLayout dock=new LinearLayout(this);dock.setOrientation(LinearLayout.HORIZONTAL);
-  dock.setBackground(cardBg(0xCCFFFFFF,28));dock.setPadding(dp(10),dp(10),dp(10),dp(6));
+  dock.setGravity(Gravity.CENTER_VERTICAL);
+  dock.setBackground(cardBg(0xB3FFFFFF,30));dock.setPadding(dp(12),dp(10),dp(12),dp(10));
   List<AppItem> dockApps=new ArrayList<>();
   addIf(dockApps,new Entry("电话","com.samsung.android.dialer",Intent.ACTION_DIAL));
   addIf(dockApps,new Entry("信息","com.samsung.android.messaging",Intent.ACTION_SENDTO));
-  for(AppItem a:dockApps)dock.addView(appCell(a,50),new LinearLayout.LayoutParams(0,-2,1));
-  // all-apps button
+  for(AppItem a:dockApps)dock.addView(dockCell(a),new LinearLayout.LayoutParams(0,-2,1));
   LinearLayout all=new LinearLayout(this);all.setOrientation(LinearLayout.VERTICAL);all.setGravity(Gravity.CENTER);
-  TextView dots=new TextView(this);dots.setText("⠿");dots.setTextSize(30);dots.setTextColor(INK);dots.setGravity(Gravity.CENTER);
-  dots.setLayoutParams(new LinearLayout.LayoutParams(dp(50),dp(50)));
-  TextView allLb=new TextView(this);allLb.setText("全部");allLb.setTextSize(11);allLb.setTextColor(INK);allLb.setGravity(Gravity.CENTER);
-  all.addView(dots);all.addView(allLb);all.setOnClickListener(v->openDrawer());
+  TextView dots=new TextView(this);dots.setText("⠿");dots.setTextSize(32);dots.setTextColor(ACCENT);
+  dots.setGravity(Gravity.CENTER);dots.setLayoutParams(new LinearLayout.LayoutParams(dp(54),dp(54)));
+  all.addView(dots);all.setOnClickListener(v->openDrawer());
   dock.addView(all,new LinearLayout.LayoutParams(0,-2,1));
   List<AppItem> dock2=new ArrayList<>();
   addIf(dock2,new Entry("浏览器","com.sec.android.app.sbrowser",Intent.ACTION_VIEW));
   addIf(dock2,new Entry("相机","com.sec.android.app.camera",MediaStore.ACTION_IMAGE_CAPTURE));
-  for(AppItem a:dock2)dock.addView(appCell(a,50),new LinearLayout.LayoutParams(0,-2,1));
+  for(AppItem a:dock2)dock.addView(dockCell(a),new LinearLayout.LayoutParams(0,-2,1));
   col.addView(dock);
   return col;
+ }
+ View dockCell(AppItem a){
+  LinearLayout cell=new LinearLayout(this);cell.setOrientation(LinearLayout.VERTICAL);cell.setGravity(Gravity.CENTER);
+  ImageView iv=new ImageView(this);iv.setImageDrawable(a.icon);
+  iv.setLayoutParams(new LinearLayout.LayoutParams(dp(54),dp(54)));
+  cell.addView(iv);
+  cell.setOnClickListener(v->launch(a));
+  cell.setOnLongClickListener(v->{appInfo(a);return true;});
+  return cell;
+ }
+ View folderCard(String name,String[] labels){
+  List<AppItem> items=new ArrayList<>();
+  for(AppItem a:commonApps())for(String l:labels)if(l.equals(a.label))items.add(a);
+  LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+  box.setBackground(cardBg(0xCCFFFFFF,22));box.setPadding(dp(12),dp(12),dp(12),dp(12));
+  for(int i=0;i<Math.min(8,items.size());i+=4){
+   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+   if(i>0)row.setPadding(0,dp(8),0,0);
+   for(int j=i;j<Math.min(i+4,items.size());j++){
+    ImageView iv=new ImageView(this);iv.setImageDrawable(items.get(j).icon);
+    LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(30),dp(30));
+    ip.setMargins(dp(3),0,dp(3),0);row.addView(iv,ip);
+   }
+   box.addView(row);
+  }
+  if(items.isEmpty()){
+   TextView empty=new TextView(this);empty.setText("暂无");empty.setTextColor(SUB);box.addView(empty);
+  }
+  wrap.addView(box);
+  TextView lb=new TextView(this);lb.setText(name);lb.setTextSize(12);lb.setTextColor(INK);
+  lb.setGravity(Gravity.CENTER);lb.setPadding(0,dp(6),0,0);
+  wrap.addView(lb);
+  wrap.setOnClickListener(v->{
+   if(items.isEmpty())return;
+   String[] names=new String[items.size()];
+   for(int i=0;i<items.size();i++)names[i]=items.get(i).label;
+   new AlertDialog.Builder(this).setTitle(name)
+    .setItems(names,(d,w)->launch(items.get(w))).show();
+  });
+  return wrap;
  }
  TextView cardText(String s){TextView t=new TextView(this);t.setText(s);t.setTextSize(15);t.setTextColor(INK);t.setLineSpacing(dp(4),1);return t;}
  LinearLayout card(TextView inner){
   LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);
-  c.setBackground(cardBg(0xB3FFFFFF,20));c.setPadding(dp(16),dp(14),dp(16),dp(14));
+  c.setBackground(cardBg(0xCCFFFFFF,22));c.setPadding(dp(16),dp(14),dp(16),dp(14));
   c.addView(inner);return c;
  }
  View appCell(AppItem a,int iconDp){
@@ -186,7 +266,7 @@ public class MainActivity extends Activity{
  // ---- drawer ----
  LinearLayout buildDrawer(){
   LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
-  col.setBackgroundColor(0xF2F0F4FA);col.setPadding(dp(20),dp(52),dp(20),dp(16));
+  col.setBackgroundColor(0xF2FFF3F6);col.setPadding(dp(20),dp(52),dp(20),dp(16));
   searchEt=new EditText(this);searchEt.setHint("搜索应用");searchEt.setSingleLine(true);
   searchEt.setBackground(cardBg(0xFFFFFFFF,24));searchEt.setPadding(dp(18),dp(12),dp(18),dp(12));
   searchEt.setTextColor(INK);searchEt.setHintTextColor(SUB);
@@ -250,7 +330,7 @@ public class MainActivity extends Activity{
   clockTv.setText(String.format(Locale.CHINA,"%02d:%02d",c.get(Calendar.HOUR_OF_DAY),c.get(Calendar.MINUTE)));
   String fest=Cal.festival(now);
   dateTv.setText((c.get(Calendar.MONTH)+1)+"月"+c.get(Calendar.DATE)+"日 "+Cal.WEEK[c.get(Calendar.DAY_OF_WEEK)-1]
-   +" · 农历"+Cal.lunarFull(now)+(fest!=null?" · "+fest:""));
+   +"\n农历"+Cal.lunarFull(now)+(fest!=null?" · "+fest:""));
   // next festival
   String next=null;int days=0;
   for(int i=0;i<120;i++){
@@ -258,7 +338,7 @@ public class MainActivity extends Activity{
    String f=Cal.festival(t.getTime());
    if(f!=null){next=f;days=i;break;}
   }
-  calTv.setText("📅 日历\n"+(days==0?"今天 "+next:next+" 还有 "+days+" 天"));
+  calTv.setText("📅 "+(days==0?"今天 "+next:next+" 还有 "+days+" 天"));
   handler.removeCallbacksAndMessages(null);
   handler.postDelayed(this::tick,10000);
  }
@@ -290,10 +370,14 @@ public class MainActivity extends Activity{
     String s=httpGet(url);
     double temp=numAfter(s,"\"temperature_2m\":");
     int code=(int)numAfter(s,"\"weather_code\":");
-    String txt="📍 "+city+"\n"+Math.round(temp)+"° "+weatherName(code);
-    handler.post(()->weatherTv.setText(txt));
+    String wn=weatherName(code);int sp2=wn.indexOf(' ');
+    String icon=sp2>0?wn.substring(0,sp2):"⛅";
+    String cond=sp2>0?wn.substring(sp2+1):wn;
+    handler.post(()->{weatherIconTv.setText(icon);
+     weatherTv.setText(Math.round(temp)+"°C");
+     weatherSubTv.setText(city+" · "+cond);});
    }catch(Exception e){
-    handler.post(()->weatherTv.setText("📍 "+city+"\n天气获取失败，点我重试"));
+    handler.post(()->weatherSubTv.setText(city+" · 获取失败，点我重试"));
    }
   }).start();
  }
@@ -338,45 +422,29 @@ public class MainActivity extends Activity{
   try{return Double.parseDouble(s.substring(i,j));}catch(Exception e){return Double.NaN;}
  }
 
- // ---- star-orbit background ----
+ // ---- cream pink-purple background with hearts ----
  class BgView extends View{
-  Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);Random rnd=new Random(42);
-  float[] sx=new float[70],sy=new float[70],sr=new float[70];
-  BgView(Context c){super(c);for(int i=0;i<70;i++){sx[i]=rnd.nextFloat();sy[i]=rnd.nextFloat()*0.75f;sr[i]=1+rnd.nextFloat()*2.2f;}}
+  Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);Random rnd=new Random(7);
+  float[] hx=new float[26],hy=new float[26],hs=new float[26];
+  int[] hc={0x33F28BB4,0x2EE8A2BF,0x26C9A8E0,0x2EF6C6D9};
+  BgView(Context c){super(c);for(int i=0;i<26;i++){hx[i]=rnd.nextFloat();hy[i]=rnd.nextFloat();hs[i]=5+rnd.nextFloat()*9;}}
   @Override protected void onDraw(Canvas cv){
    int w=getWidth(),h=getHeight();
-   p.setShader(new LinearGradient(0,0,0,h,new int[]{0xFFE7E2F4,0xFFF3EAF0,0xFFF7E9DC},null,Shader.TileMode.CLAMP));
+   p.setShader(new LinearGradient(0,0,w,h,new int[]{0xFFFFF6EC,0xFFFFE9F0,0xFFF1E6F7},null,Shader.TileMode.CLAMP));
    p.setStyle(Paint.Style.FILL);cv.drawRect(0,0,w,h,p);p.setShader(null);
-   // stars
-   p.setColor(0x99FFFFFF);
-   for(int i=0;i<70;i++)cv.drawCircle(sx[i]*w,sy[i]*h,sr[i],p);
-   // orbit ring around clock
-   float cx=w/2f,cy=dp(52)+dp(64),r=w*0.34f;
-   p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2);p.setColor(0x665B6B8C);
-   cv.drawCircle(cx,cy,r,p);
-   p.setStrokeWidth(1.5f);p.setColor(0x448FA3BF);
-   cv.drawCircle(cx,cy,r+dp(14),p);
-   // orbit dots
-   p.setStyle(Paint.Style.FILL);
-   dot(cv,cx,cy-r,dp(5),0xFFE07856);dot(cv,cx+r,cy,dp(4),0xFF4E9B8F);
-   dot(cv,cx-r,cy,dp(4),0xFF7C6BB5);dot(cv,cx+r*0.7f,cy+r*0.7f,dp(3.5f),0xFFE8B34B);
-   // side dotted arcs
-   p.setColor(0x776B8C7A);
-   for(float t=0;t<=1;t+=0.045f){
-    float y=h*0.28f+t*h*0.55f;
-    cv.drawCircle(w*0.045f+ (float)Math.sin(t*Math.PI)*w*0.05f,y,2.2f,p);
-    cv.drawCircle(w*0.955f-(float)Math.sin(t*Math.PI)*w*0.05f,y,2.2f,p);
-   }
-   // mountains
-   Path m1=new Path();m1.moveTo(0,h);m1.lineTo(0,h*0.90f);
-   m1.quadTo(w*0.18f,h*0.82f,w*0.38f,h*0.90f);m1.quadTo(w*0.58f,h*0.97f,w*0.78f,h*0.89f);
-   m1.quadTo(w*0.92f,h*0.84f,w,h*0.90f);m1.lineTo(w,h);m1.close();
-   p.setColor(0x55A9BCD4);cv.drawPath(m1,p);
-   Path m2=new Path();m2.moveTo(0,h);m2.lineTo(0,h*0.96f);
-   m2.quadTo(w*0.3f,h*0.90f,w*0.55f,h*0.96f);m2.quadTo(w*0.8f,h*1.0f,w,h*0.95f);
-   m2.lineTo(w,h);m2.close();
-   p.setColor(0x66C9D8E8);cv.drawPath(m2,p);
+   // soft blobs
+   p.setColor(0x59F9C6D8);cv.drawCircle(w*0.82f,h*0.10f,w*0.52f,p);
+   p.setColor(0x4DDCCBF2);cv.drawCircle(w*0.95f,h*0.72f,w*0.55f,p);
+   p.setColor(0x40FBE3C8);cv.drawCircle(w*0.05f,h*0.45f,w*0.38f,p);
+   // hearts
+   for(int i=0;i<26;i++){p.setColor(hc[i%hc.length]);heart(cv,hx[i]*w,hy[i]*h,hs[i]);}
   }
-  void dot(Canvas cv,float x,float y,float r,int color){p.setColor(color);cv.drawCircle(x,y,r,p);}
+  void heart(Canvas cv,float cx,float cy,float s){
+   Path path=new Path();
+   path.moveTo(cx,cy+s*0.9f);
+   path.cubicTo(cx-s*1.4f,cy+s*0.1f,cx-s*0.9f,cy-s*1.1f,cx,cy-s*0.35f);
+   path.cubicTo(cx+s*0.9f,cy-s*1.1f,cx+s*1.4f,cy+s*0.1f,cx,cy+s*0.9f);
+   path.close();cv.drawPath(path,p);
+  }
  }
 }

@@ -1,16 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
- <!-- orbit ring, kept inside adaptive-icon safe zone -->
- <path android:strokeColor="#5B6B8C" android:strokeWidth="2.2" android:fillColor="#00000000"
-   android:pathData="M54,34 a20,20 0,1 1,-0.1 0"/>
- <path android:strokeColor="#8FA3BF" android:strokeWidth="1.4" android:strokeLineCap="round" android:fillColor="#00000000"
-   android:pathData="M36,66 Q30,80 38,88 M72,66 Q78,80 70,88"/>
- <!-- clock hands -->
- <path android:strokeColor="#33415C" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"
-   android:pathData="M54,54 L54,42 M54,54 L62,58"/>
- <!-- orbit dots / stars -->
- <path android:fillColor="#E07856" android:pathData="M54,30 m-3,0 a3,3 0,1 0,6 0 a3,3 0,1 0,-6 0"/>
- <path android:fillColor="#4E9B8F" android:pathData="M74,54 m-2.6,0 a2.6,2.6 0,1 0,5.2 0 a2.6,2.6 0,1 0,-5.2 0"/>
- <path android:fillColor="#7C6BB5" android:pathData="M34,54 m-2.6,0 a2.6,2.6 0,1 0,5.2 0 a2.6,2.6 0,1 0,-5.2 0"/>
- <path android:fillColor="#E8B34B" android:pathData="M66,72 m-2.2,0 a2.2,2.2 0,1 0,4.4 0 a2.2,2.2 0,1 0,-4.4 0"/>
+ <!-- cream clock card with pink heart, inside safe zone -->
+ <path android:fillColor="#FFFFFF" android:pathData="M34,38a8,8 0,0 1,8 -8h24a8,8 0,0 1,8 8v32a8,8 0,0 1,-8 8H42a8,8 0,0 1,-8 -8Z"/>
+ <path android:fillColor="#F28BB4" android:pathData="M54,48c-2,-4 -10,-4 -10,2c0,5 6,7 10,11c4,-4 10,-6 10,-11c0,-6 -8,-6 -10,-2Z"/>
+ <path android:strokeColor="#4A3540" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000"
+   android:pathData="M42,70h24"/>
 </vector>
